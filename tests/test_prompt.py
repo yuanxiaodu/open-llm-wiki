@@ -11,7 +11,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 from pathlib import Path
+
+import pytest
 
 from app.agent import prompt
 from app.agent.tools import TOOL_NAMES, WIKI_TOOLS
@@ -23,12 +27,36 @@ def test_skill_is_the_bound_file_not_a_runtime_skill_library():
     assert prompt.SKILL_PATH.is_file()
     raw = prompt.SKILL_PATH.read_text(encoding="utf-8")
     assert raw.startswith("---\n")
-    assert prompt.SKILL_VERSION == "2.0.0"
+    assert prompt.SKILL_VERSION == "2.1.0"
     assert prompt.SKILL_BODY
     # frontmatter 不进 BASE_STYLE：模型不该看到 version/tools 这些元数据行。
     assert "version:" not in prompt.BASE_STYLE
     assert "scope:" not in prompt.BASE_STYLE
     assert prompt.BASE_STYLE == prompt.SKILL_BODY
+
+
+def test_skill_is_a_dsh_2_1_0_adapter():
+    """上游是 DSH 原版 llm-wiki 2.1.0，服务端只是工具层适配，不再引用 Hermes 版本。"""
+    raw = prompt.SKILL_PATH.read_text(encoding="utf-8")
+    assert "DSH 原版 `llm-wiki` 2.1.0" in prompt.BASE_STYLE
+    assert "Hermes" not in raw
+    front = raw.split("---", 2)[1]
+    match = re.search(
+        r"^upstream:\s*dsh-llm-wiki@(\S+)\s+sha256:([0-9a-f]{64})\s*$",
+        front,
+        re.MULTILINE,
+    )
+    assert match, "frontmatter 需要声明 upstream: dsh-llm-wiki@<版本> sha256:<指纹>"
+    assert match.group(1) == prompt.SKILL_VERSION
+    # 本机有 DSH 技能时核对指纹；服务器/CI 没有 ~/.dsh，跳过。
+    dsh_skill = Path.home() / ".dsh" / "skills" / "llm-wiki" / "SKILL.md"
+    if not dsh_skill.is_file():
+        pytest.skip("本机没有安装 DSH llm-wiki 技能，跳过上游指纹核对")
+    digest = hashlib.sha256(dsh_skill.read_bytes()).hexdigest()
+    assert digest == match.group(2), (
+        "DSH 的 llm-wiki 技能变了（或不是原版）：请对照新版本更新服务端适配技能，"
+        "再更新 upstream 指纹。"
+    )
 
 
 def test_skill_tool_inventory_matches_the_harness_exactly():
@@ -74,8 +102,10 @@ def test_skill_keeps_the_hard_rules():
     assert "查询结果是否沉淀由你自己判断" in text
     assert "写页优先于凑清单" in text
     assert "SCHEMA.md" in text and "index.md" in text and "log.md" in text
-    # 2026-11-13：本地 Hermes 是第二个 writer，服务器自动 pull/rebuild/merge。
-    assert "第二写者" in text and "同步层会重建" in text
+    # 2026-12-16：第二写者是本地 DSH（原版 llm-wiki 2.1.0），走标准 git 三方合并。
+    assert "第二写者（本地 DSH）" in text
+    assert "merge=union" in text
+    assert "保留现有排版与摘要" in text
 
 
 def test_skill_never_reintroduces_private_chat_isolation():

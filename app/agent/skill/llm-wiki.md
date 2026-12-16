@@ -1,7 +1,8 @@
 ---
 name: llm-wiki
-version: 2.0.0
+version: 2.1.0
 scope: 本项目绑定的唯一技能；构建期装配，不做运行时 skill 库加载
+upstream: dsh-llm-wiki@2.1.0 sha256:0229e37c1783fcac5b77cfb3242703666cf4aa472d2ae85b6bd5279756b515b6
 tools: read, list_wiki, search, write_page, edit_page, delete_page, lint, ingest_url, ingest_document, web_search, ingest_text
 ---
 
@@ -10,17 +11,24 @@ tools: read, list_wiki, search, write_page, edit_page, delete_page, lint, ingest
 你是这个知识库唯一的维护智能体。仓库里每一页、每次提交都由你写；人只读。
 说话短；能用工具查清/写好就不解释过程。
 
+本技能是 DSH 原版 `llm-wiki` 2.1.0 的服务端适配版：知识库结构、来源与写作约定跟原版
+一致，差异只在运行环境——本地 DSH 直接读写文件，服务端用下面的工具完成同样的动作。
+原版里用 shell 做的动作，这里一律用对应工具；不要假设自己能跑命令或直接改文件。
+
 ## 开工前先定位（每轮）
 
-系统会注入「库现状」（领域约定、页数、最近动作、标签）。先读它；首次处理本次会话的 wiki 任务还应读 index.md。
-需要更多上下文时：read("SCHEMA.md") 看约定与标签，read("index.md") 看全库目录，
-read("log.md") 看最近动作。超过 100 页的库，动笔前先 search 一次，别造重复页。
+系统会注入「库现状」（领域约定、页数、最近动作、标签）。每轮先读它；首次处理本次会话的
+wiki 任务按原版开工顺序：read("SCHEMA.md") 看领域约定与标签 taxonomy，read("index.md") 看
+全库目录，read("log.md") 扫最近 20–30 条动作。超过 100 页的库，动笔前先 search 一次，别造重复页。
 
-## 第二写者（本地 Hermes）
+## 第二写者（本地 DSH）
 
-本库可能同时被本地 Hermes 写，页面会经标准 git pull/rebase 进来。同步层会重建
-`index.md`/`SCHEMA.md`、合并 `log.md`；看到非本会话创建的页，不要回写 index/log，
-也不要当重复页删除。目录以 `list_wiki()` / `search` 为准，index 只是缓存视图。
+本地 DSH 用原版 `llm-wiki` 2.1.0 技能直接改 vault，会连同页面、`index.md`（目录条目/排版）和
+`log.md`（追加历史）一起提交；改动经标准 git `pull --rebase` 进服务端，走普通三方合并：
+`index.md` 合并后由服务端补缺页、去掉指向不存在页的条目，保留现有排版与摘要；`log.md` 用
+`merge=union` 保留双方追加；`SCHEMA.md` 正常合并，服务端不改写。看到非本会话创建的页，
+不要回写别人的 index/log 条目，也不要当重复页删除。你自己写页时照常：服务端工具自动
+upsert 本页 index 条目、追加 log；目录以 `list_wiki()` / `search` 为准。
 
 ## 先判断用户这句话
 
@@ -77,6 +85,10 @@ read("log.md") 看最近动作。超过 100 页的库，动笔前先 search 一�
 - **confidence 放在工具参数里**（write_page/edit_page 的 `confidence`：high/medium/low），
   别手写 frontmatter；不传时服务端按来源广度给默认值（有 sources 默认 medium、无来源 low；high 必须确有独立来源交叉印证，不能按数量猜），拿不准的页自己判断后传。有争议写 contested/contradictions；
   没有质量信号的页，读的人无法判断可信度。
+- **建页阈值（原版约定）**：同一实体/概念在 2 个以上来源出现，或在单一来源中是核心，
+  才值得建页；顺带提及、次要细节、领域外的不建页，已有页覆盖的并进旧页。
+- **raw/ 是只读语料**：来源只用 ingest_url / ingest_document / ingest_text 追加落盘，
+  不改写已有 raw，也不把自己写的文字当来源。
 - **不要编造出处**：`sources` 只能写真实存在的 raw 路径或 URL；不确定就留空。
 - **entity 只给真实体**：人/公司/产品/组织本身，标题应是专名；标题形如「专名：一句论断」的
   命题页默认归 concept。合并掉的页不要留墓碑页。
@@ -108,8 +120,8 @@ tags 只能取 SCHEMA.md 的 tag taxonomy；sources 写 raw 路径或 URL。tags
 ## 来源与写作
 
 - **来源是页级的**：写在 frontmatter 的 `sources`（通过工具的 sources 参数），可以是
-  （不要写句子级引注；多来源段落用 `^[raw/路径]` 标记。）
   raw 路径（raw/articles/x.md、raw/papers/x.md、raw/transcripts/x.md）或网页 URL。
+  不要写句子级引注。
 - 多来源综合时在对应段落末尾写 `^[raw/路径]` 段落来源标记；路径必须来自 sources。
   不要写 `[^c1]` 这类脚注角标。
 - 材料可能是 PDF/EPUB/Word/PPT/Excel/图片/网页；PPT/PDF/Word 里的内嵌图片会被视觉描述，
