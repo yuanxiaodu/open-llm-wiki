@@ -88,6 +88,18 @@ query = "查询"
 
 完整字段见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)。`app.toml` 只影响应用侧（站点名/UI/人设/插件）；`SCHEMA.md` 由 wiki 维护者/agent 编辑。
 
+## 服务端 LLM-wiki 技能
+
+服务端智能体的内置技能是 [`app/agent/skill/llm-wiki.md`](app/agent/skill/llm-wiki.md)。它是
+**DSH 原版 `llm-wiki` 2.1.0**（`~/.dsh/skills/llm-wiki/SKILL.md`）的服务端工具适配版：
+知识库结构、来源与写作约定跟原版一致，差异只在运行环境——本地 agent 直接读写文件，
+服务端用 `read` / `list_wiki` / `write_page` 等工具完成同样的动作。Hermes 的 `llm-wiki`
+定制版不再作为上游。
+
+frontmatter 的 `upstream:` 记录对齐的原版版本与 `sha256` 指纹；`tests/test_prompt.py`
+在本机装有 DSH 技能时会核对指纹。原版技能更新后，对照新版更新适配正文与 `upstream:`
+指纹即可。
+
 ## 插件
 
 插件是 `plugins/<id>/` 下的 Python 包 + 可选 `web/index.tsx`。默认 `[plugins] enabled = []`，本仓库不附带任何功能插件。

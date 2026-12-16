@@ -45,7 +45,7 @@ plugins/<id>/        可选插件（后端 + 前端入口）
 - `index.md` 是目录，跟页面一起跟踪、同步；服务端写页只 upsert 对应条目，不整体重写。
 - `log.md` 是追加式文件；`.gitattributes` 里 `merge=union`，两端追加都保留。
 - 服务端每个 agent 回合开始 `git pull --rebase`，回合结束 `git push`；非快进自动 rebase 重试，冲突停止。
-- 本地 vault 由 `scripts/sync-local.sh` 做同样的标准 git 流程，由用户在 Hermes 里一句话触发。
+- 本地 vault 由 `scripts/sync-local.sh` 做同样的标准 git 流程，由用户在本地 agent（DSH / Hermes）里一句话触发。
 - 项目仓库与 wiki 仓库的提交互不影响。
 
 ## 插件

@@ -3,6 +3,10 @@
 wiki 仓库就是一个普通 Git 仓库。没有 outbox 分支，也不在服务端逐页重放：两端都走
 `pull --rebase → commit → push`。区别只在触发方式。
 
+本地 agent 使用 DSH 原版 `llm-wiki` 2.1.0 技能（`~/.dsh/skills/llm-wiki/SKILL.md`）；
+服务端内置技能 `app/agent/skill/llm-wiki.md` 是同一套规则的服务端工具适配版。Hermes 的
+定制版不再作为上游。
+
 ## 文件契约
 
 | 文件 | 是否跟踪 | 合并方式 |
@@ -39,7 +43,7 @@ python -m app.cli git-status --json
 
 ## 本地
 
-本地不跑后台 daemon。在 Hermes 里说“同步 wiki / 发布 / 对齐线上”，agent 运行：
+本地不跑后台 daemon。在 DSH（或 Hermes）里说“同步 wiki / 发布 / 对齐线上”，agent 运行：
 
 ```bash
 scripts/sync-local.sh -m "本次改了什么"
@@ -58,7 +62,7 @@ scripts/sync-local.sh -m "本次改了什么"
 scripts/sync-local.sh --status
 ```
 
-Hermes 原装技能不知道这个脚本；在本地 vault 根放一份 `AGENTS.override.md`（建议加进
+原版 `llm-wiki` 技能不知道这个脚本；在本地 vault 根放一份 `AGENTS.override.md`（建议加进
 `.git/info/exclude`，只在本机生效），把用户的话映射到脚本即可，不用改技能：
 
 ```markdown

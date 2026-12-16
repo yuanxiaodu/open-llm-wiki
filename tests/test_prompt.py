@@ -71,7 +71,7 @@ def test_skill_tool_inventory_matches_the_harness_exactly():
 def test_skill_keeps_the_hard_rules():
     """安全与正确性的底线，压缩措辞可以，删掉不行。"""
     text = prompt.BASE_STYLE
-    # 对齐 Hermes/LLM-wiki：来源是页级 sources，不要求句子级引注。
+    # 对齐原版 LLM-wiki：来源是页级 sources，不要求句子级引注。
     assert "sources" in text
     assert "不要写句子级引注" in text
     assert "citations" not in text
@@ -90,7 +90,7 @@ def test_skill_keeps_the_hard_rules():
     assert "不许把没做的说成做了" in text
     assert "本轮未改动" in text
     assert "list_wiki() 获取目录" in text
-    # P0 协议（2026-10-30 Hermes 体检）：标题链接必须归一化、每页 ≥2 出链、entity 判定。
+    # P0 协议（2026-10-30 体检）：标题链接必须归一化、每页 ≥2 出链、entity 判定。
     assert "必须改回 `[[slug]]`" in text
     assert "每页至少 2 个出链" in text
     assert "entity 只给真实体" in text

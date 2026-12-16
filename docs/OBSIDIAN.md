@@ -40,8 +40,8 @@ WIKI_CONFIG=./app.toml
 - 服务端 `WIKI_DIR=./data/wiki`（应用读写），`origin` 指向共享 bare 仓库。
 - 本地 `WIKI_LOCAL_VAULT=~/Documents/Knowledge/my-wiki`（独立 clone，Obsidian 打开）。
 - 服务端：每个 agent 回合开始 `git pull --rebase`，回合结束 `git push`；没有 remote 时自动跳过。
-- 本地：在 Hermes 里说“同步 wiki / 发布 / 对齐线上”，agent 调 `scripts/sync-local.sh`：
-  commit → `pull --rebase` → push → 重建本地 `index.md`。冲突时脚本 abort rebase、退出码 2。
+- 本地：在 DSH（或 Hermes）里说“同步 wiki / 发布 / 对齐线上”，agent 调 `scripts/sync-local.sh`：
+  commit → `pull --rebase` → push（不重写已有的 `index.md` / `SCHEMA.md`）。冲突时脚本 abort rebase、退出码 2。
 
 两端都是标准 git，不再有 outbox 分支或 `app.cli sync` 逐页重放。`SCHEMA.md` / `index.md`
 是 wiki 自己的文件，跟页面一起跟踪、同步；`log.md` 用 `.gitattributes` 的

@@ -1,6 +1,7 @@
 # 原生 LLM-Wiki 2.1.0 契约
 
-这个项目只维护一种 vault 形状，和 Hermes 原装 `llm-wiki` 2.1.0 对齐：
+这个项目只维护一种 vault 形状，和 DSH 原版 `llm-wiki` 2.1.0 对齐（服务端内置技能
+`app/agent/skill/llm-wiki.md` 是这个原版的服务端工具适配版；Hermes 的定制版不再作为上游）：
 
 ```
 SCHEMA.md
