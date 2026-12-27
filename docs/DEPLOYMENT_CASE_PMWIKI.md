@@ -2,6 +2,17 @@
 
 这是一个真实使用 open-llm-wiki 的私有部署案例，用来说明“项目仓库 / wiki 仓库 / 插件”如何组合。案例本身不随开源仓库发布代码，也不包含任何私有数据或服务器信息。
 
+## 绑定关系与同步纪律
+
+PM_wiki 是 open-llm-wiki 的**真实 demo**：上游核心 + 覆盖层（配置/插件/部署/文档）即可还原该部署。两仓库约定：
+
+- 核心文件逐字节一致；fork 专属内容只放**新增**的覆盖层文件，站点身份/品牌经
+  `app.toml`（如 `[mcp] server_name`）注入，不改核心。
+- **任何核心改动（新功能/修 bug）都必须同步到另一仓库**：两边测试全绿、分别提交；
+  公开上游推 GitHub。fork 侧用 `scripts/pmwiki/check_core_parity.sh`（覆盖层脚本，
+  不在上游）核对核心一致。
+- 两仓库历史是平行移植（同内容不同提交号），升级按文件移植核心差异，不直接 merge。
+
 ## 拓扑
 
 ```
@@ -94,12 +105,9 @@ WIKI_OBSIDIAN_VAULT=$HOME/Documents/Knowledge   # 书稿导入脚本用，不是
 
 ## 升级
 
-```bash
-git fetch upstream
-git merge upstream/main
-```
-
-因为覆盖层只新增文件、不改 core，合并通常没有冲突；插件路由不进核心 OpenAPI，`web/openapi.json` 也不会漂移。
+两仓库历史是平行移植（同内容不同提交号），不直接 `git merge`：`git fetch upstream`
+后按文件移植核心差异，或用 upstream/main + 覆盖层重建。覆盖层只新增文件、不改 core，
+所以核心逐字节一致可用脚本核对；插件路由不进核心 OpenAPI，`web/openapi.json` 也不会漂移。
 
 ## 备份
 

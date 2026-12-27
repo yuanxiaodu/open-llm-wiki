@@ -11,6 +11,12 @@
 - `app.toml` — project-side application configuration (site identity, UI labels, persona, plugin enablement). It does not define wiki schema; `SCHEMA.md` lives in the wiki repo.
 - `data/` — ignored runtime data. `WIKI_DIR` (default `data/wiki`) is a **separate Git repository**; the project repo never tracks it.
 
+## Core parity with the demo fork
+
+This project is bound to a demo-fork relationship: public upstream `open-llm-wiki` ↔ private demo `PM_wiki` (see `docs/DEPLOYMENT_CASE_PMWIKI.md`). Shared core files must stay **byte-identical** in both repos; fork-specific identity/branding/features go through `app.toml` (e.g. `[mcp] server_name`) and additive overlay files, never through core edits.
+
+**Every core change — feature or bugfix — must be ported to the other repo**, with tests green on both sides, committed separately; the public repo is pushed to GitHub. The fork side verifies parity with `scripts/pmwiki/check_core_parity.sh`. The two histories are parallel ports (same content, different commit ids): do not `git merge` one into the other.
+
 ## Commands
 
 Python 3.11 and Node 22 (pnpm from `web/package.json`).
