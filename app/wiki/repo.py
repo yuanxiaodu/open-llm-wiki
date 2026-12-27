@@ -102,12 +102,10 @@ def wiki_write_lock():
 
 
 def rebase_in_progress() -> bool:
-    """版本库是否卡在 rebase/merge 半途（2026-10-30 的守卫）。
+    """版本库是否卡在 rebase/merge 半途。
 
-    旧的双向同步用 `git pull --rebase`，冲突会留下 `.git/rebase-merge`。那种状态下
-    应用写页会提交到 detached HEAD（分支引用不动），人工 abort 后页就丢了。同步改成
-    "本地分支 → 服务端逐页重放"之后，正常流程里不会再出现 rebase；这里只做**拒绝写**
-    的兜底：检测到就报错，让人先把版本库处理干净。
+    单写者时代（2026-12-26 起）正常流程不再产生 rebase 状态；这里只做**拒绝写**的
+    兜底：检测到就报错，让人先把版本库处理干净，避免写页提交到 detached HEAD。
     """
     git_dir = settings.wiki_dir / ".git"
     for name in ("rebase-merge", "rebase-apply", "MERGE_HEAD"):
@@ -227,13 +225,6 @@ def _has_head() -> bool:
     raise _failure(args, proc)
 
 
-def tracked(paths: str | list[str] | tuple[str, ...]) -> list[str]:
-    """这些 path 里已经被版本库跟踪的那些（相对仓库根）。"""
-    files = _paths(paths)
-    out = _git("ls-files", "--", *files)
-    return [line for line in out.splitlines() if line]
-
-
 def track(paths: str | list[str] | tuple[str, ...], subject: str) -> str | None:
     """把工作区里存在的文件强制加入版本库并提交（可越过 .gitignore）。
 
@@ -251,11 +242,6 @@ def track(paths: str | list[str] | tuple[str, ...], subject: str) -> str | None:
         return _git("rev-parse", "HEAD").strip()
 
 
-def current_branch() -> str:
-    """当前分支名；detached HEAD 返回 "HEAD"。"""
-    return _git("rev-parse", "--abbrev-ref", "HEAD").strip()
-
-
 def has_remote(name: str) -> bool:
     """remote 是否存在；没有 remote 的测试/单机 vault 让自动同步直接跳过。"""
     try:
@@ -268,11 +254,6 @@ def has_remote(name: str) -> bool:
 def is_clean() -> bool:
     """工作区（含未跟踪文件）是否干净。"""
     return not _git("status", "--porcelain").strip()
-
-
-def status_short() -> str:
-    """`git status --porcelain` 原文；同步报告的诊断用。"""
-    return _git("status", "--porcelain")
 
 
 def fetch_branch(remote: str, branch: str) -> None:
@@ -291,34 +272,11 @@ def ahead_behind(remote: str, branch: str) -> tuple[int, int]:
     return int(behind), int(ahead)
 
 
-def pull_rebase(remote: str, branch: str) -> None:
-    """标准 `git pull --rebase`：有本地提交就 rebase 到远端，没有就快进。"""
-    _check_ref(remote)
-    _check_ref(branch)
-    _git("pull", "--rebase", "--no-stat", remote, branch)
-
-
 def push_head(remote: str, branch: str) -> None:
-    """把当前 HEAD 推到远端分支；非快进会抛 GitError，由同步层决定 pull+重试。"""
+    """把当前 HEAD 推到远端分支；非快进抛 GitError，备份层报告给人（不自动 pull）。"""
     _check_ref(remote)
     _check_ref(branch)
     _git("push", remote, f"HEAD:refs/heads/{branch}")
-
-
-def abort_rebase() -> None:
-    """尽力 abort 一个卡住的 rebase；没有 rebase 时静默。"""
-    try:
-        _git("rebase", "--abort")
-    except (GitError, subprocess.TimeoutExpired, OSError):
-        pass
-
-
-def conflicted_paths() -> list[str]:
-    """rebase/merge 冲突的文件（相对仓库根）。"""
-    return [
-        line for line in _git("diff", "--name-only", "--diff-filter=U").splitlines()
-        if line
-    ]
 
 
 def head_sha(path: str) -> str | None:
@@ -505,11 +463,12 @@ def parse_subject(subject: str) -> dict:
     return {"kind": kind, "action": action, "slug": slug, "actor": actor, "note": note}
 
 
-# --- 同步器用的 git 原语（2026-10-30） ---------------------------------------
+# --- 备份 push 用的 git 原语 ---------------------------------------------------
 #
-# 同步走的是"本地分支当 outbox，服务端逐页重放"：只需要 fetch、读某个 ref 的文件、
-# 看两个 ref 之间改了哪些 path、push main。这些都不改工作树，所以不拿 wiki_write_lock；
-# 真正的写页还是要过 store 的锁。
+# 单写者时代（2026-12-26 起）只剩 fetch + ahead/behind + push（见上方 fetch_branch /
+# ahead_behind / push_head）：都不改工作树，不拿 wiki_write_lock；真正的写页仍过
+# store 的锁。旧同步器的逐页重放原语（rev-parse/ls-tree/diff-status/show-ref/
+# merge-file 等）已随 wiki_sync 一并删除。
 
 # ref 允许的形状：分支名/远端跟踪名/HEAD/完整 sha。挡掉选项注入（前导 -）与
 # git 会特殊解释的字符（空格、冒号、问号、星号、反斜杠、控制字符）。
@@ -520,124 +479,3 @@ def _check_ref(ref: str) -> str:
     if not isinstance(ref, str) or not _REF_RE.fullmatch(ref or ""):
         raise GitError(f"不是合法的 git ref：{ref!r}")
     return ref
-
-
-def fetch(remote: str, *refspecs: str) -> None:
-    """拉远端 ref（只写 .git/refs，不动工作树）。refspec 由调用方拼，不含空格。"""
-    _check_ref(remote)
-    _git("fetch", "--prune", remote, *refspecs)
-
-
-def rev_parse(ref: str) -> str:
-    """ref → 完整 sha；不存在时抛 GitError（rc=128）。"""
-    return _git("rev-parse", "--verify", _check_ref(ref)).strip()
-
-
-def try_rev_parse(ref: str) -> str | None:
-    """ref → sha；ref 不存在（或还不是一个提交）返 None，不抛。"""
-    args = ("rev-parse", "--verify", "-q", _check_ref(ref))
-    proc = _run(args, text=True)
-    if proc.returncode == 0:
-        return proc.stdout.strip() or None
-    return None
-
-
-def head_commit() -> str:
-    """当前 HEAD 的完整 sha（仓库必须已有提交；同步器要它做基线）。"""
-    return _git("rev-parse", "HEAD").strip()
-
-
-def is_ancestor(older: str, newer: str) -> bool:
-    """older 是不是 newer 的祖先（含相等）。"""
-    args = ("merge-base", "--is-ancestor", _check_ref(older), _check_ref(newer))
-    proc = _run(args, text=False)
-    if proc.returncode == 0:
-        return True
-    if proc.returncode == 1:
-        return False
-    raise _failure(args, proc)
-
-
-def ls_tree(ref: str) -> list[str]:
-    """某个 ref 里的全部文件（相对路径），按 git 的排序。"""
-    # -c core.quotepath=false：中文文件名默认会被 git 转义成 "\344\270\255..."，
-    # 同步器按 path 找本地 blob 时会对不上。
-    out = _git("-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", _check_ref(ref))
-    return [line for line in out.splitlines() if line]
-
-
-def diff_status(old: str, new: str) -> list[tuple[str, str, str | None]]:
-    """old..new 的变更：[("A"/"M"/"D"/"R###"/"C###"/"T", old_path, new_path|None)]。
-
-    带 `-M` 认改名：R 给 (R, 旧, 新)，其余给 (状态, path, None)。只列文件，不列子模块。
-    """
-    out = _git("-c", "core.quotepath=false", "diff", "--name-status", "-M",
-               _check_ref(old), _check_ref(new), "--")
-    changes: list[tuple[str, str, str | None]] = []
-    for line in out.splitlines():
-        if not line.strip():
-            continue
-        parts = line.split("\t")
-        status = parts[0]
-        if status[:1] in ("R", "C") and len(parts) >= 3:
-            changes.append((status, parts[1], parts[2]))
-        elif len(parts) >= 2:
-            changes.append((status, parts[1], None))
-    return changes
-
-
-def show_ref(ref: str, path: str) -> str:
-    """某个 ref 里这一页的全文；文件不在就抛 GitError。只用于同步器读本地页。"""
-    _check_ref(ref)
-    return _git("show", f"{ref}:{path}")
-
-
-def try_show_ref(ref: str, path: str) -> str | None:
-    """同 show_ref，但文件不在时返 None（同步器要区分"新页"和"读失败"）。"""
-    _check_ref(ref)
-    args = ("show", f"{ref}:{path}")
-    proc = _run(args, text=True)
-    if proc.returncode != 0:
-        return None
-    return proc.stdout
-
-
-def push(remote: str, refspec: str) -> None:
-    """把当前 HEAD 推到远端（同步器最后一步：让本地能 fast-forward 回来）。"""
-    _check_ref(remote)
-    _git("push", remote, refspec)
-
-
-def list_refs(prefix: str = "refs/remotes/hermes/") -> list[str]:
-    """列出某个前缀下的 ref（同步器用来发现本地机器推上来的 outbox 分支）。"""
-    out = _git("for-each-ref", "--format=%(refname)", prefix)
-    return [line.strip() for line in out.splitlines() if line.strip()]
-
-
-def merge_file(ours: str, base: str, theirs: str, *, favor: str | None = None) -> tuple[str, int]:
-    """三方可合并文本：返回 (合并结果, 冲突块数)。
-
-    `favor="theirs"` 时冲突块取第三份（本次同步里 = 本地 Hermes 的正文），非冲突块
-    保留线上改动；`favor=None` 只做普通合并（冲突块保留标记，调用方可用它数冲突）。
-    用 git merge-file 而不是自己实现 diff3：行的匹配/上下文规则与 git 一致。
-    """
-    import tempfile
-
-    if favor not in (None, "ours", "theirs", "union"):
-        raise GitError(f"不支持的合并方向：{favor!r}")
-    with tempfile.TemporaryDirectory(prefix="openllmwiki-merge-") as tmp:
-        paths = []
-        for name, text in (("ours", ours), ("base", base), ("theirs", theirs)):
-            path = os.path.join(tmp, name)
-            with open(path, "w", encoding="utf-8", newline="") as handle:
-                handle.write(text)
-            paths.append(path)
-        args = ["merge-file", "-p"]
-        if favor is not None:
-            args.append(f"--{favor}")
-        args.extend(paths)
-        proc = _run(tuple(args), text=True)
-        # git merge-file 的退出码 = 冲突块数（0..127），255 才是真错误；不是"非零即失败"。
-        if proc.returncode > 127:
-            raise _failure(tuple(args), proc)
-        return proc.stdout, proc.returncode
