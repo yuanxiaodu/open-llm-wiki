@@ -1,5 +1,8 @@
 # Open LLM Wiki
 
+[![CI](https://github.com/yuanxiaodu/open-llm-wiki/actions/workflows/ci.yml/badge.svg)](https://github.com/yuanxiaodu/open-llm-wiki/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 一个可自托管、由 AI 智能体维护的知识库：聊天对话、摄入材料、写 wiki 页面、维护互链与 Git 历史。页面是普通 Markdown，可直接用 Obsidian 打开。
 
 An open-source, self-hosted knowledge base maintained by an AI agent. Chat with it, feed it documents and links, and it writes linked Markdown pages into a Git-backed vault you can open in Obsidian. Plugins can extend the backend and the web UI.
@@ -9,10 +12,12 @@ An open-source, self-hosted knowledge base maintained by an AI agent. Chat with 
 - wiki 存储：Markdown + Git（独立仓库，Obsidian 兼容）
 - 许可：MIT
 
+真实生产 demo：[PM_wiki 部署案例](docs/DEPLOYMENT_CASE_PMWIKI.md)——私有 fork + 书稿阅读器插件，上游核心 + 配置覆盖层即可还原。
+
 ## 特性
 
 - **智能体维护 wiki**：`read` / `search` / `write_page` / `edit_page` / `lint` 等工具，写页自动维护 `index.md` / `log.md` 并提交 Git；`SCHEMA.md` 是 wiki 自己的 schema，跟页面一起跟踪（git 历史/备份）。
-- **MCP 统一接入**：外部客户端（DSH / Claude / Cursor）经 `/mcp` 读库、触发摄入、委托知识工作（`wiki_task`）；不直接写页，知识编译由服务端 agent 统一负责。令牌按人签发，权限与网页一致，见 [docs/MCP.md](docs/MCP.md)。
+- **MCP 统一接入**：外部客户端（DSH / Claude / Cursor）经 `/mcp` 读库、触发摄入、委托知识工作（`wiki_task`）；不直接写页，知识编译由服务端 agent 统一负责。令牌按人签发，权限与网页一致；管理页可生成**一键接入指令**，粘给任何支持 MCP 的智能体即完成配置，见 [docs/MCP.md](docs/MCP.md)。
 - **版本与备份**：服务器 wiki 是唯一事实源；git 历史/版本号/乐观锁照旧；配置了 remote 时回合结束自动 push 作异地备份，被拒报告给人处理，不 pull、不 force push。
 - **多来源摄入**：PDF、Word、PPT、Excel、图片、网页、粘贴文字；长文档走后台分块编译（`ingest_document`）。
 - **多用户**：登录、邀请注册、管理员、只读/建设权限、对话可见范围。
@@ -52,9 +57,10 @@ pip install -r requirements-dev.txt
 
 cp .env.example .env
 # 必填：SESSION_SECRET、ADMIN_PHONE、ADMIN_PASSWORD、LLM_API_KEY
+# LLM 默认走 DeepSeek 端点；LLM_BASE_URL / LLM_MODEL 可换任意 OpenAI 兼容端点
 # 可选：WIKI_DIR / WIKI_CONFIG（正常不需要 SITE_NAME）
 
-python -m app.cli seed
+python -m app.cli seed   # 建管理员账号 + 初始化 wiki vault（SCHEMA/index/log）
 uvicorn app.main:app --reload
 ```
 
@@ -69,6 +75,26 @@ pnpm dev
 打开 Vite 给出的地址（默认 `http://localhost:5173`），用 `.env` 里的管理员账号登录。
 
 `WIKI_READONLY=1`（默认）时浏览器只能读 wiki，写只由智能体工具完成；本地要用 `/api/wiki` 写接口造数据时设 `WIKI_READONLY=0`。
+
+智能体的工具经应用自身的 `/mcp` 回环（默认 `http://127.0.0.1:8000/mcp`）；uvicorn
+监听别的端口时把 `WIKI_MCP_INTERNAL_URL` 设成实际地址，否则对话会报「MCP 服务连不上」。
+
+## 接入你自己的 Agent（MCP）
+
+知识库不只给网页用：DSH / Claude Code / Cursor 等外部客户端经 `/mcp` 读库、触发摄入、
+委托知识工作（`wiki_task`）——不直接写页，知识编译由服务端 agent 统一负责。
+
+1. **签发令牌**：网页「管理 → MCP 接入」给用户签发，**一键复制接入指令**（含地址、
+   Bearer 头与使用规矩），粘给你的智能体即完成配置；服务器上也可以：
+
+   ```bash
+   python -m app.cli token-create --phone <用户手机号> --name my-agent
+   ```
+
+2. **客户端连** `http://<站点>/mcp`（streamable HTTP + `Authorization: Bearer pmw_…`）。
+   令牌的身份/权限就是所属用户在网页上的那套；原文只在签发时出现一次。
+
+工具表、摄入配方（本地文件 / URL / 深度研究）、任务轮询与故障排查见 [docs/MCP.md](docs/MCP.md)。
 
 ## 配置 wiki
 
