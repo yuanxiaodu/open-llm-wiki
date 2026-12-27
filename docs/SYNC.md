@@ -1,92 +1,58 @@
-# 同步：服务器自动，本地一句话触发
+# 版本与备份
 
-wiki 仓库就是一个普通 Git 仓库。没有 outbox 分支，也不在服务端逐页重放：两端都走
-`pull --rebase → commit → push`。区别只在触发方式。
+服务器 `data/wiki` 是**唯一事实源**。Git 提交历史完整保留：它是页面版本号与乐观锁的
+基础；配置了 remote 时，每个 agent 回合结束自动 `git push`，语义是**纯异地备份**。
+**不再有 pull**——本地 vault 双写架构已于 2026-12-26 退役（见文末）。
 
-本地 agent 使用 DSH 原版 `llm-wiki` 2.1.0 技能（`~/.dsh/skills/llm-wiki/SKILL.md`）；
-服务端内置技能 `app/agent/skill/llm-wiki.md` 是同一套规则的服务端工具适配版。Hermes 的
-定制版不再作为上游。
+外部客户端（DSH / Claude / Cursor）经 MCP 读库、触发摄入、委托知识工作，不直接写页；
+接入见 [MCP.md](MCP.md)。
 
-## 文件契约
+## 版本（照旧）
 
-| 文件 | 是否跟踪 | 合并方式 |
-|---|---|---|
-| `{entities,concepts,comparisons,queries}/*.md` | 是 | 标准三方合并 |
-| `log.md` / `log-*.md` | 是 | `.gitattributes` 的 `merge=union` |
-| `index.md` | 是 | 标准三方合并；服务端写页只 upsert 自己的条目 |
-| `SCHEMA.md` | 是 | 标准三方合并；默认来自 llm-wiki 模板，app.toml 不覆盖 |
-| `raw/` | 按部署策略 | 材料文件，普通 git / LFS |
+- store 每次写页把页面 + `index.md` + `log.md` 放进同一次 commit；版本号就是该提交。
+- `edit_page` / `delete_page` 必带 `base_commit`（`read` 给出的现行版本号）；有人先改过
+  就退回，重 read 再改，杜绝静默覆盖。
+- `SCHEMA.md` / `index.md` / `log.md` 跟页面一起跟踪（git 历史/备份）；`app.toml`
+  不生成、不覆盖 `SCHEMA.md`。
+- `log.md` 是追加式文件；`.gitattributes` 保留 `merge=union`。
+- 页面契约见 [NATIVE_WIKI.md](NATIVE_WIKI.md)。
 
-`SCHEMA.md` 是 wiki 自己的 schema，不是 `app.toml` 的生成物；首次启动从本地已有
-wiki 同步到服务器时，它和 `index.md` 都会原样带过去，不会被服务端覆盖。
+## 备份 push
 
-## 服务端
+- 每个 agent 回合结束（网页对话与 MCP 委托任务都一样），把这一轮的提交 push 到
+  remote 作异地备份镜像：`WIKI_REMOTE`（默认 `origin`）、`WIKI_BRANCH`（默认 `main`）。
+- `WIKI_AUTO_SYNC=1`（默认）开启；`=0` 整体关闭。没有 remote 的单机 vault / 测试自动跳过。
+- **push 被拒不自动 pull 合并**：单写者下远端领先属于异常（例如退役的本地 vault 残留
+  提交），只报告、让人核对远端后再处理；永不 force push。
+- 备份不是同步通道：别往镜像写东西指望服务器拉回来——服务器从不 pull。
 
-应用自动执行，不需要人操作：
-
-- **回合开始**：`git pull --rebase`，修复 `index.md`（补缺失页/去 ghost）、重建全文检索；
-  已有 `SCHEMA.md` 不动。冲突/脏工作区时这一轮不开始，直接告诉用户先处理 git。
-- **写页**：store 提交页面 + `index.md` + `log.md`（同一次 commit）；index 只 upsert 本页条目。
-- **回合结束**：`git push`；非快进自动 `pull --rebase` 重试一次，冲突就停。
-- **启动**：先 pull 再 `ensure_vault`；冲突拒绝启动，网络故障只告警。
-
-手动命令：
+手动命令（服务器上）：
 
 ```bash
-python -m app.cli git-pull --json
-python -m app.cli git-push --json
-python -m app.cli git-status --json
+python -m app.cli git-push --json     # 手动备份 push
+python -m app.cli git-status --json   # 只读：fetch + ahead/behind/dirty/rebase
 ```
 
-环境变量：`WIKI_AUTO_SYNC=1`（默认）、`WIKI_REMOTE=origin`、`WIKI_BRANCH=main`。
-没有 remote 的单机 vault / 测试自动跳过。
+单写者下 `behind > 0` 是异常信号，与「push 被拒」同样处理：人工核对，不自动合并。
 
-## 本地
-
-本地不跑后台 daemon。在 DSH（或 Hermes）里说“同步 wiki / 发布 / 对齐线上”，agent 运行：
+## 本地备份档
 
 ```bash
-scripts/sync-local.sh -m "本次改了什么"
+python -m app.cli backup --keep 14
 ```
 
-脚本做：
+db / uploads / extracted_text / wiki 四份档；wiki 档含整棵 `.git` 历史，恢复是
+`tar -xzf data/backups/wiki-*.tar.gz -C data/`（恢复出来是带版本的仓库，不是一堆 md）。
 
-1. `git add -A`，提交本地改动（包括 `SCHEMA.md` / `index.md` / `log.md`）；
-2. `git pull --rebase`；冲突则 abort、列出冲突文件、退出码 2；
-3. `git push`；被拒绝则再 `pull --rebase` 一次并重试；
-4. 不重建/覆盖已有 `index.md` / `SCHEMA.md`；它们跟页面一起提交、同步。
+## 本地 Obsidian（可选只读镜像）
 
-只查看状态：
+`git clone` 后**只 pull 不 push**，供本地阅读；写入一律经 MCP / 网页。
+见 [OBSIDIAN.md](OBSIDIAN.md)。
 
-```bash
-scripts/sync-local.sh --status
-```
+## 已退役的双写架构
 
-原版 `llm-wiki` 技能不知道这个脚本；在本地 vault 根放一份 `AGENTS.override.md`（建议加进
-`.git/info/exclude`，只在本机生效），把用户的话映射到脚本即可，不用改技能：
-
-```markdown
-用户说「同步 wiki / 发布 / 对齐线上」时，运行：
-scripts/sync-local.sh -m "<本批说明>"
-遇到退出码 2 就停下报告冲突文件，不要 force push。
-```
-
-## 冲突处理
-
-- 页面冲突：脚本/服务端都 abort，不自动选边；人/agent 解决后重跑。
-- `log.md`：`merge=union`，两端追加都保留；重复条目可再跑去重。
-- `index.md`：标准合并；服务端 pull 后只补缺页/去 ghost，不整体重建。
-- `SCHEMA.md`：标准合并；冲突停下，人工/agent 解决。
-- 永不 force push；本地提交始终留在历史里。
-
-## 管理员手动同步
-
-服务器只在智能体回合开始/结束时自动 `pull`；本地 push 后，`/wiki` 不会立即变化。
-
-管理员可以在 `/wiki` 索引页点「同步 wiki」，对应：
-
-```http
-POST /api/wiki/sync
-```
-
-服务端执行 `git pull --rebase`，随后重建 index 与全文检索。普通成员/匿名无权调用。
+2026-12-26 之前是「本地 vault + 服务器 wiki」双写：`scripts/sync-local.sh`、
+`app.cli sync` / `git-pull`、`POST /api/wiki/sync`、
+前端「同步 wiki」按钮、回合开始/启动时的 `git pull` 均已删除（fork 自己的
+非 wiki 导入脚本不受影响）。决策与拓扑见
+[plan/mcp-architecture.md](plan/mcp-architecture.md)。

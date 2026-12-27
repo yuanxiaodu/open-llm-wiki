@@ -9,14 +9,21 @@ open-llm-wiki (public project)
         │  fork + merge upstream
 PM_wiki (private project fork)
         │  WIKI_DIR
-PM_wiki wiki repo (separate git, own remote/history)
-        │  WIKI_LOCAL_VAULT (optional)
-local Obsidian clone (separate git, sync scripts)
+PM_wiki wiki repo (separate git, 唯一事实源)
+        │  回合结束 push（可选）
+backup remote (bare 仓库，异地备份镜像)
+
+外部客户端（DSH / Claude / Cursor）──Bearer──▶ /mcp（只读 + 摄入触发 + 委托）
+本地 Obsidian（可选）：只读镜像，git clone 后只 pull 不 push
 ```
 
 - **项目仓库**：与上游 core 保持一致；只新增部署覆盖层。
-- **wiki 仓库**：独立 Git 仓库，存页面、`SCHEMA.md`、`index.md`、`log.md`、`raw/`。
-- **本地 Obsidian clone**：可选的另一份 clone，用于离线编辑和同步；不是应用的 `WIKI_DIR`。
+- **wiki 仓库**：独立 Git 仓库，存页面、`SCHEMA.md`、`index.md`、`log.md`、`raw/`；
+  服务器上的它是唯一事实源，remote 只作异地备份（回合结束 push，从不 pull）。
+- **外部客户端**：经 MCP（`/mcp`）读库、触发摄入、委托知识工作，不直接写页；
+  接入见 [MCP.md](MCP.md)。
+- **本地 Obsidian**：可选的只读镜像（clone 后只 pull 不 push），不再是同步端；
+  见 [OBSIDIAN.md](OBSIDIAN.md)。
 
 ## 覆盖层
 
@@ -26,7 +33,7 @@ PM_wiki fork 相对上游只新增以下内容（不改 `app/`、`web/src/`、`t
 app.pmwiki.toml           # 站点/UI/agent/欢迎语；[plugins] enabled = ["book"]
 plugins/book/             # 书稿阅读器插件（私有二次开发）
 deploy/pmwiki/            # 真实部署的 systemd/nginx/备份模板
-scripts/pmwiki/           # 同步与测试脚本
+scripts/pmwiki/           # 书稿同步/备份与测试脚本
 README.pmwiki.md          # 本部署说明
 tests/test_book_plugin.py # 书稿插件测试
 ```
@@ -67,9 +74,23 @@ data_dir = "./book"
 # .env（不提交）
 WIKI_CONFIG=app.pmwiki.toml
 WIKI_DIR=./data/wiki
-WIKI_LOCAL_VAULT=$HOME/Documents/Knowledge/my-wiki
-WIKI_OBSIDIAN_VAULT=$HOME/Documents/Knowledge
+WIKI_OBSIDIAN_VAULT=$HOME/Documents/Knowledge   # 书稿导入脚本用，不是 wiki
+# WIKI_AUTO_SYNC=1                # 回合结束备份 push（默认开；无 remote 自动跳过）
+# WIKI_MCP_INTERNAL_URL=http://127.0.0.1:8000/mcp   # agent 回环地址，默认按 PORT 推
 ```
+
+## MCP 接入
+
+外部客户端（DSH / Claude / Cursor）统一经 `/mcp` 操作知识库：只读 + 触发摄入 +
+委托任务（`wiki_task`），不直接写页。
+
+- 令牌：管理员在网页「管理 → MCP 接入」块签发；服务器上也可
+  `.venv/bin/python -m app.cli token-create --phone <手机号> --name <用途>`
+  （`token-list` / `token-revoke` 管理）。身份/权限与网页一致。
+- 回环地址：服务端 agent 经 `WIKI_MCP_INTERNAL_URL` 调本机 `/mcp`，默认
+  `http://127.0.0.1:${PORT:-8000}/mcp`；应用监听别处时显式设置。
+- 本地文件摄入：`POST /api/uploads`（Bearer，上传即解析）→ MCP `ingest_document` /
+  `wiki_task`。完整配方与故障排查见 [MCP.md](MCP.md)。
 
 ## 升级
 
@@ -83,8 +104,10 @@ git merge upstream/main
 ## 备份
 
 - 项目仓库：正常 `git` + 部署目录备份。
-- wiki 仓库：`tar` 整个 `WIKI_DIR`（含 `.git`）+ `app.cli backup`。
-- 本地 Obsidian clone：它只是同步端，按需备份。
+- wiki 仓库：`tar` 整个 `WIKI_DIR`（含 `.git`）+ `app.cli backup`；配置了 remote 时
+  每个 agent 回合结束自动 push 作异地备份（被拒不自动 pull，报告给人处理；
+  手动 `app.cli git-push` / `git-status`，见 [SYNC.md](SYNC.md)）。
+- 本地 Obsidian 只读镜像：它只是阅读端，按需重新 clone。
 
 ## 不包含什么
 

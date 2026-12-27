@@ -305,6 +305,47 @@ def _denied_text(what: str) -> str:
     )
 
 
+# --- 权限闸的纯函数版（MCP 与 agent 工具共用，判据只此一份） ---------------------
+# B 方案（docs/plan/mcp-architecture.md）：外部客户端经 MCP 调同一套实现，权限闸
+# 不能各写一份。agent 包装从 AgentContext 取快照，MCP 包装从 token 身份取，
+# 进的都是下面这几个函数。
+
+REPAIR_CREATE_TEXT = f"{FAIL_TEXT}自动修复不新建历史断链目标；请保留待审，不能凭空补内容"
+REPAIR_EDIT_TEXT = f"{FAIL_TEXT}自动修复仅限本轮改动及受影响页面；其他问题已保留待审"
+REPAIR_DELETE_TEXT = f"{FAIL_TEXT}自动修复不删除页面；无法确认的问题保留待审"
+
+
+def write_policy_error(can_build: bool, page_type: str, repair_paths) -> str | None:
+    if repair_paths is not None:
+        return REPAIR_CREATE_TEXT
+    if not can_build and page_type not in READONLY_WRITE_TYPES:
+        return _denied_text("建这一类页面")
+    return None
+
+
+def edit_policy_error(can_build: bool, page_type: str | None, path: str, repair_paths) -> str | None:
+    if repair_paths is not None and store.canonical_path(path) not in repair_paths:
+        return REPAIR_EDIT_TEXT
+    if not can_build and page_type not in READONLY_WRITE_TYPES:
+        return _denied_text("修改已有页面")
+    return None
+
+
+def delete_policy_error(can_build: bool, repair_paths) -> str | None:
+    if repair_paths is not None:
+        return REPAIR_DELETE_TEXT
+    if not can_build:
+        return _denied_text("删除页面")
+    return None
+
+
+def build_policy_error(can_build: bool, what: str) -> str | None:
+    """摄入/联网搜索这一类建设链路工具的闸。"""
+    if not can_build:
+        return _denied_text(what)
+    return None
+
+
 def _guard(prefix: str, func, *args, **kwargs) -> str:
     """工具的统一兜底：把没接住的异常翻成一句中文。**工具绝不往外抛异常。**
 
@@ -646,7 +687,9 @@ def _write_page(conn: sqlite3.Connection, title: str, page_type: str, body_md: s
     out = _result(conn, res, doing="建")
     # 写成功就把"本页有没有断链"当场告诉模型：不要等它攒到收尾 lint 才发现，也不要在
     # 这里拒写（允许先建页后建目标页，见 _link_warnings 的说明）。
-    return out + (_link_warnings(res["path"]) if res["ok"] else "")
+    if res["ok"]:
+        return out + _link_warnings(res["path"]) + _tag_warnings(tags) + _source_warnings(sources)
+    return out
 
 
 def _edit_page(conn: sqlite3.Connection, path: str, body_md: str,
@@ -694,7 +737,11 @@ def _edit_page(conn: sqlite3.Connection, path: str, body_md: str,
         extra=extra,
     )
     out = _result(conn, res, doing="改")
-    return out + (_link_warnings(res["path"]) if res["ok"] else "")
+    if res["ok"]:
+        final_tags = tags if tags is not None else page.get("tags")
+        return (out + _link_warnings(res["path"]) + _tag_warnings(final_tags)
+                + _source_warnings(final_sources))
+    return out
 
 
 def _lint(conn: sqlite3.Connection, semantic: bool = False) -> str:
@@ -773,6 +820,50 @@ def _link_warnings(path: str) -> str:
         "或等拿到目标页真实 path 后用 edit_page 换成 [[slug]]；不要预写凭印象猜的 slug。"
     )
 
+
+
+def _tag_warnings(tags) -> str:
+    """写页成功后当场提示 taxonomy 之外的标签（不拒写）。
+
+    B 方案下写页只出自服务端 agent，这是纵深防御的一环：词汇表治理权在 SCHEMA.md
+    （管理员扩充），taxonomy 不全时拒写会卡死合法写入，所以当场提示 + lint 留痕，
+    让模型本轮自己改。schema_tags 读不到（没有 SCHEMA/没有 tags 节）就跳过。
+    """
+    if not tags:
+        return ""
+    from ..wiki.lint import schema_tags
+    try:
+        allowed = schema_tags()
+    except (OSError, UnicodeDecodeError):
+        return ""
+    if allowed is None:
+        return ""
+    unknown = [t for t in tags if t not in allowed]
+    if not unknown:
+        return ""
+    sample = "、".join(unknown[:5])
+    return (
+        f"\n注意：{len(unknown)} 个标签不在 SCHEMA.md 的 taxonomy 里（{sample}）。"
+        "改用 taxonomy 内的标签，或请管理员先扩充 SCHEMA.md；lint 会记录这个问题。"
+    )
+
+
+def _source_warnings(sources) -> str:
+    """写页成功后当场提示不存在的 raw 来源（不拒写）。URL 来源不验存在性。"""
+    if not sources:
+        return ""
+    missing = [
+        s for s in sources
+        if not str(s).startswith(("http://", "https://"))
+        and not (settings.wiki_dir / str(s)).exists()
+    ]
+    if not missing:
+        return ""
+    sample = "、".join(missing[:5])
+    return (
+        f"\n注意：{len(missing)} 个来源路径在 raw 里不存在（{sample}）。"
+        "sources 只写真实存在的 raw 路径或 URL；先摄入材料再引用，别编造出处。"
+    )
 
 
 def _result(conn: sqlite3.Connection, res: dict, *, doing: str) -> str:
@@ -906,10 +997,12 @@ def write_page(ctx: RunContextWrapper, title: str,
             给默认值（≥2 份独立材料 high、1 份 medium、没写 sources 就 low）。拿不准的页
             自己判断后传，别把空值留给人。
     """
-    if getattr(ctx.context, "progress", {}).get("repair_paths") is not None:
-        return f"{FAIL_TEXT}自动修复不新建历史断链目标；请保留待审，不能凭空补内容"
-    if not _can_build(ctx) and page_type not in READONLY_WRITE_TYPES:
-        return _denied_text("建这一类页面")
+    err = write_policy_error(
+        _can_build(ctx), page_type,
+        getattr(ctx.context, "progress", {}).get("repair_paths"),
+    )
+    if err:
+        return err
     return _guard(FAIL_TEXT, _write_page, _conn(ctx), title, page_type, body_md,
                   tags, sources, confidence, _actor_label(ctx), contested, contradictions)
 
@@ -941,12 +1034,14 @@ def edit_page(ctx: RunContextWrapper, path: str, body_md: str,
             按来源广度补默认值）。证据强度有了变化（补了材料、发现矛盾）时才改它。
     """
     repair_paths = getattr(ctx.context, "progress", {}).get("repair_paths")
-    if repair_paths is not None and store.canonical_path(path) not in repair_paths:
-        return f"{FAIL_TEXT}自动修复仅限本轮改动及受影响页面；其他问题已保留待审"
-    if not _can_build(ctx):
+    can_build = _can_build(ctx)
+    page_type = None
+    if not can_build:
         page = store.get_page(_conn(ctx), path)
-        if not (page and page["page_type"] in READONLY_WRITE_TYPES):
-            return _denied_text("修改已有页面")
+        page_type = page["page_type"] if page else None
+    err = edit_policy_error(can_build, page_type, path, repair_paths)
+    if err:
+        return err
     return _guard(FAIL_TEXT, _edit_page, _conn(ctx), path, body_md,
                   tags, sources, base_commit, confidence, _actor_label(ctx), contested, contradictions)
 
@@ -996,10 +1091,11 @@ def delete_page(ctx: RunContextWrapper, path: str, base_commit: str = "") -> str
         path: 要删哪一页，例如 entities/baoming.md。
         base_commit: 必填，read 给出的现行版本号。
     """
-    if getattr(ctx.context, "progress", {}).get("repair_paths") is not None:
-        return f"{FAIL_TEXT}自动修复不删除页面；无法确认的问题保留待审"
-    if not _can_build(ctx):
-        return _denied_text("删除页面")
+    err = delete_policy_error(
+        _can_build(ctx), getattr(ctx.context, "progress", {}).get("repair_paths"),
+    )
+    if err:
+        return err
     return _guard(FAIL_TEXT, _delete_page, _conn(ctx), path, base_commit, _actor_label(ctx))
 
 
@@ -1188,7 +1284,12 @@ def _plugin_tools() -> list:
     return out
 
 
-WIKI_TOOLS = _CORE_TOOLS + _plugin_tools()
+# B 方案（2026-12-26）：核心工具改经 MCP 回环（app/agent/mcp_client.py），runner 只
+# 直挂插件工具；WIKI_TOOLS 仍是"全量工具面"的权威清单（技能 tools: 契约与测试认它）。
+PLUGIN_TOOLS = _plugin_tools()
+WIKI_TOOLS = _CORE_TOOLS + PLUGIN_TOOLS
+# 核心工具名清单（runner 回环的 tool_filter 用：排除 guide——库现状已注入 instructions）。
+CORE_TOOL_NAMES = tuple(tool.name for tool in _CORE_TOOLS)
 _names = [tool.name for tool in WIKI_TOOLS]
 _duplicates = sorted({name for name in _names if _names.count(name) > 1})
 if _duplicates:

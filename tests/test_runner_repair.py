@@ -70,7 +70,12 @@ def test_repair_runs_once_with_all_errors_and_stays_quiet_when_clean(conn, membe
     assert ctx.progress["lint_errors"] == 0
 
     assert len(calls) == 1
-    assert {tool.name for tool in calls[0][0][0].tools} == {"read", "list_wiki", "search", "edit_page", "lint"}
+    # B 方案：修复轮的工具经 MCP 回环（tool_filter 只留这五个），不再直挂 function tool。
+    repair_agent = calls[0][0][0]
+    assert repair_agent.tools == []
+    assert set(repair_agent.mcp_servers[0]._allowed) == {
+        "read", "list_wiki", "search", "edit_page", "lint",
+    }
     inputs = calls[0][0][6]          # _stream_once(agent, ctx, turn, config, max_turns, hooks, inputs)
     prompt = inputs[-1]["content"]
     assert "只修这些" in prompt and "concepts/offer.md" in prompt

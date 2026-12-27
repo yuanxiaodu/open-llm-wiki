@@ -246,6 +246,44 @@ a:focus-visible {
   background: var(--err-bg);
 }
 
+/* ---------- 选项卡（受控小 Tab，components/Tabs.tsx；与 .btn/.pill.on 同一个调子） ---------- */
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 0;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tab {
+  font: inherit;
+  font-size: 13px;
+  padding: 5px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel2);
+  color: var(--muted-strong);
+  cursor: pointer;
+}
+
+.tab:hover {
+  border-color: var(--muted);
+}
+
+.tab[aria-selected="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(15, 118, 110, 0.06);
+  font-weight: 600;
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* ---------- 认证页共用骨架（登录/注册：纸白卡片居中） ---------- */
 
 .auth-page {
@@ -439,6 +477,13 @@ a:focus-visible {
   flex: none;
   padding: 1px 8px;
   font-size: 11px;
+}
+
+/* MCP 委托会话的小徽标（B 方案）：主色淡底，与 .pill.on 同一个调子。 */
+.item .mcp-tag {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(15, 118, 110, 0.06);
 }
 
 .more {

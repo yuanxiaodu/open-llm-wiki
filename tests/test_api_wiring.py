@@ -257,6 +257,9 @@ def test_every_route_is_api_or_infra():
     allowed_exact = {
         "/healthz",
         "/",
+        # MCP（B 方案）：streamable HTTP 的精确路由（挂载见下面 Mount 分支），
+        # include_in_schema=False，不进 openapi。
+        "/mcp",
         "/openapi.json",
         "/docs",
         "/docs/oauth2-redirect",
@@ -267,10 +270,9 @@ def test_every_route_is_api_or_infra():
     for route in _flatten(app.routes):
         path = getattr(route, "path", "")
         if isinstance(route, Mount):
-            # S3 T6a 起只剩 /assets 这一个挂载（/static 与 app/static 一起退了）。
-            # 注意这条 Mount 只在 import 时 web/dist/assets 真的在才存在，所以
-            # 没有 dist 的检出里这个分支压根不会走到——两种状态都算过。
-            assert path == "/assets", path
+            # /assets 只在 import 时 web/dist/assets 真的在才存在；/mcp 是 B 方案
+            # 的 streamable HTTP 挂载（子应用内部路由 "/"，对外 /mcp/…）。
+            assert path in ("/assets", "/mcp"), path
             continue
         assert path.startswith("/api/") or path in allowed_exact, path
 

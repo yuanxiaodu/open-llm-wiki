@@ -62,8 +62,10 @@ from ..wiki_config import get_config
 from ..wiki import store
 from .context import AgentContext
 from .hooks import EVENT_SYSTEM, WikiHooks, append_event
+from .mcp_client import make_server
 from .prompt import BASE_STYLE, SKILL_VERSION
-from .tools import WIKI_TOOLS, lint_errors
+from .tools import CORE_TOOL_NAMES, PLUGIN_TOOLS, lint_errors
+from ..mcp.auth import mint_turn_token
 
 logger = logging.getLogger("openllmwiki.agent")
 
@@ -92,10 +94,11 @@ HISTORY_MAX = 24           # 喂给模型的最近多少条人话+智能体回�
 # search/read 两个工具），最新的一条永远保留。
 HISTORY_CHAR_BUDGET = 60000
 
-# 回合开始的自动同步失败（2026-11-13）：冲突/脏工作区时不硬跑，让人先处理 git。
-SYNC_TEXT = (
-    "知识库仓库同步失败，这一轮没有开始：{detail}。"
-    "请先处理 wiki 仓库的 git 状态（冲突/未提交改动），再重发这条消息。"
+# 回合开始的 MCP 回环连接失败（2026-12-26，B 方案）：agent 的工具全经本机 /mcp，
+# 连不上（端口配错/服务异常）这一轮不硬跑。
+MCP_CONNECT_TEXT = (
+    "知识库 MCP 服务连不上，这一轮没有开始：{detail}。"
+    "请检查服务状态与 WIKI_MCP_INTERNAL_URL 配置，再重发这条消息。"
 )
 
 # 收尾那一句：超轮之后不带工具再要一次，模型往往就乖乖给一句人话（计划 §19）。
@@ -197,6 +200,7 @@ async def run_turn(
     # hooks、工具体三方写这条共享连接之前都先持锁（各处注释见下）。
     db_lock = threading.Lock()
     turn: _Turn | None = None
+    server = None
     try:
         # 先开口再装配：装配本身也可能炸（模型没配好、SDK 版本不对），那时候也得有
         # 一条行能封口、能挂上"这一轮出错了"的事件——先装配的话，_fail 手里连
@@ -208,20 +212,26 @@ async def run_turn(
             message_id=_open_agent_message(conn, session_id, db_lock),
             history=[],
         )
-        # 2026-11-13：回合开始先对齐远端，保证这一轮读到的库现状是新的。冲突/
-        # 脏工作区就停在这里，不拿旧状态继续写。
-        sync_report = await asyncio.to_thread(git_sync.pull_before_turn, conn)
-        if not sync_report.get("ok"):
-            detail = sync_report.get("error") or "未知原因"
-            conflicted = sync_report.get("conflicted") or []
-            if conflicted:
-                detail += "（冲突文件：" + "、".join(conflicted) + "）"
-            logger.warning("回合开始同步失败：%s", detail)
-            _fail(turn, "sync", SYNC_TEXT.format(detail=detail), None)
+        # 2026-12-26（B 方案）：回合开始不再 git pull——服务器 wiki 是唯一事实源。
+        # agent 经 MCP 回环接入：现签一张携带触发者身份/权限/会话的 turn token，
+        # 与外部客户端同一个协议面；写工具只对这种 token 开放。
+        turn_token = mint_turn_token(
+            user_id=actor.get("id"), name=actor_name, can_build=can_build_wiki,
+            message_owner_id=message_owner_id, session_id=session_id,
+        )
+        # guide 不进回环工具面：库现状/技能已注入 instructions，外部客户端才需要它。
+        server = make_server(turn_token, allowed_tools=list(CORE_TOOL_NAMES))
+        try:
+            await server.connect()
+        except Exception as exc:   # noqa: BLE001 —— 回环连不上按失败封口，不硬跑
+            detail = " ".join(str(exc).split())[:200] or type(exc).__name__
+            logger.warning("MCP 回环连接失败（actor=%s）：%r", actor_name, exc)
+            _fail(turn, "mcp", MCP_CONNECT_TEXT.format(detail=detail), exc)
             return
         agent, ctx = _build_agent(
             conn, session_id, actor_name, db_lock, turn.message_id,
             can_build_wiki=can_build_wiki, message_owner_id=message_owner_id, user_id=actor.get("id"),
+            mcp_servers=[server],
         )
         turn.history = _history(conn, session_id)
         max_turns = _turn_budget(turn.history, max_turns)
@@ -295,12 +305,18 @@ async def run_turn(
         logger.error("智能体这一轮出错（actor=%s）：%r", actor_name, exc, exc_info=exc)
         _fail(turn, "internal", INTERNAL_TEXT, exc)
     finally:
-        # 2026-11-13：回合结束把 store 的提交推回共享仓库。失败只记日志，不拖垮
-        # 这一轮已经发给用户的回答；下一次回合开始会再 pull/重试。
+        # MCP 回环收尾：断开这一轮的连接（token 随轮作废，2h 时效兜底）。
+        if server is not None:
+            try:
+                await server.cleanup()
+            except Exception as exc:   # noqa: BLE001 —— 收尾清理失败只留日志
+                logger.warning("MCP 回环清理失败（actor=%s）：%r", actor_name, exc)
+        # 2026-12-26 起语义收窄为**异地备份**：回合结束把 store 的提交 push 到 remote
+        # （没有 remote 自动跳过）。失败只记日志，不拖垮已发给用户的回答。
         try:
             await asyncio.to_thread(git_sync.push_after_turn, conn)
         except Exception as exc:  # noqa: BLE001 —— 同步是旁路，封口已经完成
-            logger.warning("回合结束同步失败（actor=%s）：%r", actor_name, exc)
+            logger.warning("回合结束备份 push 失败（actor=%s）：%r", actor_name, exc)
 
 
 # --- 装配 --------------------------------------------------------------------
@@ -430,7 +446,8 @@ def _base_instructions() -> str:
 def _build_agent(conn: sqlite3.Connection, session_id: int, actor_name: str,
                  db_lock: threading.Lock, message_id: int,
                  *, can_build_wiki: bool = True,
-                 message_owner_id: int | None = None, user_id: int | None = None):
+                 message_owner_id: int | None = None, user_id: int | None = None,
+                 mcp_servers=()):
     """造 Agent 与它的 context。装配失败（模型没配好一类）也走 run_turn 的兜底。
 
     db_lock 必须是 run_turn 里造的那一把（与 _Turn 共用）：AgentContext 的
@@ -439,7 +456,10 @@ def _build_agent(conn: sqlite3.Connection, session_id: int, actor_name: str,
     agent_events.message_id，SSE 尾读据此把事件精确归到这一轮。
 
     can_build_wiki / message_owner_id（2026-10-30）是路由算好的能力与可见性快照，
-    进 AgentContext 供工具与 search 用；默认值让"脚本/旧测试直接装配"保持旧行为。
+    进 AgentContext 供 hooks 与收尾用；默认值让"脚本/旧测试直接装配"保持旧行为。
+
+    mcp_servers（2026-12-26，B 方案）：核心 wiki 工具经 MCP 回环接入（runner 传入
+    已 connect 的 server）；这里只直挂插件工具。不传就是空——旧测试裸装配不接 MCP。
     """
     ctx = AgentContext(conn=conn, session_id=session_id, actor_name=actor_name,
                        message_id=message_id, db_lock=db_lock,
@@ -456,7 +476,8 @@ def _build_agent(conn: sqlite3.Connection, session_id: int, actor_name: str,
         # 技能是静态章程；库现状与权限是这一轮的输入——分开拼，改技能不必动代码。
         instructions=_base_instructions() + "\n\n" + _library_state() + "\n\n"
         + ANSWER_STYLE_TEXT + "\n\n" + _permission_state(can_build_wiki),
-        tools=WIKI_TOOLS,          # 裁定 R-S2-6：模块级 list 常量，不是 WIKI_TOOLS(conn)
+        tools=PLUGIN_TOOLS,        # 核心工具经 mcp_servers；插件工具仍进程内直挂
+        mcp_servers=list(mcp_servers),
     )
     return agent, ctx
 
@@ -660,20 +681,43 @@ async def _repair_lint(ctx: AgentContext, turn: _Turn, result) -> None:
                 len(errors), turn.session_id, turn.message_id)
     if touched:
         ctx.progress["repair_paths"] = set(touched)
+    # 修复轮另签一张带 repair 范围的 turn token：MCP 写闸只许改本轮动过的页；
+    # tool_filter 只留 read/list_wiki/search/edit_page/lint（与旧过滤同口径）。
+    repair_token = mint_turn_token(
+        user_id=ctx.user_id, name=ctx.actor_name, can_build=ctx.can_build_wiki,
+        message_owner_id=ctx.message_owner_id, session_id=ctx.session_id,
+        repair_paths=set(touched) if touched else None,
+    )
+    repair_server = make_server(
+        repair_token,
+        allowed_tools=["read", "list_wiki", "search", "edit_page", "lint"],
+        name="wiki-repair",
+    )
+    try:
+        await repair_server.connect()
+    except Exception as exc:      # noqa: BLE001 —— 修复轮连不上只留日志，不翻主轮
+        logger.warning("修复轮 MCP 连接失败（session=%s）：%r", turn.session_id, exc)
+        return
     repair_agent = Agent(
         name=AGENT_NAME, model=make_model(), instructions=_base_instructions(),
         model_settings=model_settings(),
-        tools=[tool for tool in WIKI_TOOLS if tool.name in {"read", "list_wiki", "search", "edit_page", "lint"}],
+        tools=[], mcp_servers=[repair_server],
     )
     try:
-        await _stream_once(
-            repair_agent, ctx, turn, _run_config(), REPAIR_TURNS, WikiHooks(),
-            result.to_input_list()
-            + [{"role": "user", "content": REPAIR_TEXT.format(n=len(errors), detail=detail)}],
-        )
-    except Exception as exc:      # noqa: BLE001 —— 修复轮失败只留日志，不翻主轮
-        logger.warning("收尾修复轮没跑完（session=%s message=%s）：%r",
-                       turn.session_id, turn.message_id, exc)
+        try:
+            await _stream_once(
+                repair_agent, ctx, turn, _run_config(), REPAIR_TURNS, WikiHooks(),
+                result.to_input_list()
+                + [{"role": "user", "content": REPAIR_TEXT.format(n=len(errors), detail=detail)}],
+            )
+        except Exception as exc:      # noqa: BLE001 —— 修复轮失败只留日志，不翻主轮
+            logger.warning("收尾修复轮没跑完（session=%s message=%s）：%r",
+                           turn.session_id, turn.message_id, exc)
+    finally:
+        try:
+            await repair_server.cleanup()
+        except Exception as exc:      # noqa: BLE001
+            logger.warning("修复轮 MCP 清理失败（session=%s）：%r", turn.session_id, exc)
     try:
         remaining = scoped_errors()
     except Exception as exc:      # noqa: BLE001

@@ -4,6 +4,9 @@ python-multipart>=0.0.12,<1.0
 itsdangerous>=2.2,<3.0
 openai>=3.0,<4.0
 openai-agents==0.24.0
+# MCP 服务端（B 方案）：openai-agents 已传递依赖它，这里显式钉住直接用到的大版本。
+# 2.x 的 MCPServer（原 FastMCP）+ streamable_http_app + TokenVerifier 是承重 API。
+mcp>=2.3,<3
 pypdf>=5.0,<7.0
 pymupdf>=1.24,<2.0
 pypinyin>=0.53,<1.0

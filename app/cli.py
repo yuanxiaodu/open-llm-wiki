@@ -186,61 +186,8 @@ def reindex(args: argparse.Namespace) -> None:
     print(f"共享检索重建完成：{counts}")
 
 
-def sync(args: argparse.Namespace) -> None:
-    """把本机 Hermes vault 的 outbox 分支重放进线上 wiki（2026-10-30，本地权威）。
-
-    典型用法（在服务器 /opt/open_llm_wiki 下执行，由本机发布脚本通过 ssh 调起）：
-        .venv/bin/python -m app.cli sync --branch hermes/mac --json
-
-    `--dry-run` 只比对、不落盘也不推 main；返回体里 failed[] 列出没同步成功的页
-    （形状非法 / 引注核对不过 / 并发重试耗尽），本机发布脚本据此决定不 reset。
-    """
-    from .services import wiki_sync
-
-    init_db()
-    try:
-        repo.ensure_repo()
-    except repo.GitError as exc:
-        sys.exit(f"data/wiki 的版本库没建起来：{exc}")
-    conn = connect()
-    try:
-        if args.adopt:
-            if not args.branch:
-                sys.exit("--adopt 需要 --branch（例如 hermes/mac）")
-            report = wiki_sync.adopt(conn, branch=args.branch, remote=args.remote)
-        else:
-            report = wiki_sync.sync(
-                conn, branch=args.branch, remote=args.remote, dry_run=args.dry_run,
-            )
-    finally:
-        conn.close()
-    if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-    else:
-        print(_sync_report_text(report))
-    if not report.get("ok"):
-        sys.exit(1)
-
-
-def git_pull(args: argparse.Namespace) -> None:
-    """服务端：标准 `git pull --rebase`，随后重建 index/SCHEMA 与 FTS。"""
-    init_db()
-    try:
-        repo.ensure_repo()
-    except repo.GitError as exc:
-        sys.exit(f"data/wiki 的版本库没建起来：{exc}")
-    conn = connect()
-    try:
-        report = git_sync.pull(conn, reason="cli", allow_dirty=args.allow_dirty)
-    finally:
-        conn.close()
-    print(json.dumps(report, ensure_ascii=False, indent=2) if args.json else _git_report_text(report))
-    if not report.get("ok"):
-        sys.exit(1)
-
-
 def git_push(args: argparse.Namespace) -> None:
-    """服务端：标准 `git push`；非快进自动 pull --rebase 重试一次。"""
+    """服务端：把 wiki 提交 push 到 remote 作异地备份（单写者，被拒不自动 pull）。"""
     init_db()
     try:
         repo.ensure_repo()
@@ -266,10 +213,10 @@ def git_status(args: argparse.Namespace) -> None:
 
 def _git_report_text(report: dict) -> str:
     if report.get("skipped"):
-        return f"同步跳过：{report['skipped']}（remote={report.get('remote')}）"
+        return f"备份跳过：{report['skipped']}（remote={report.get('remote')}）"
     if report.get("error"):
         extra = report.get("conflicted") or []
-        return f"同步失败：{report['error']}" + (
+        return f"备份失败：{report['error']}" + (
             f"\n冲突文件：{'、'.join(extra)}" if extra else ""
         )
     if "behind" in report:
@@ -278,23 +225,65 @@ def _git_report_text(report: dict) -> str:
             f"落后 {report.get('behind')} / 领先 {report.get('ahead')}；"
             f"工作区{'脏' if report.get('dirty') else '干净'}"
         )
-    return f"同步完成：{json.dumps(report, ensure_ascii=False)}"
+    return f"备份完成：{json.dumps(report, ensure_ascii=False)}"
 
 
-def _sync_report_text(report: dict) -> str:
-    if report.get("error"):
-        return f"同步没开始：{report['error']}"
-    lines = [
-        f"同步{'（dry-run）' if report.get('dry_run') else ''}："
-        f"{report.get('branch')} {str(report.get('local_sha') or '')[:8]}",
-        f"成功 {report.get('applied', 0)} 页 / 忽略 {report.get('ignored', 0)} 个非页面文件"
-        f" / 失败 {len(report.get('failed') or [])} 页",
-    ]
-    for item in report.get("failed") or []:
-        lines.append(f"  失败：{item.get('path')} — {item.get('reason')}")
-    if report.get("push_error"):
-        lines.append(f"  {report['push_error']}")
-    return "\n".join(lines)
+def token_create(args: argparse.Namespace) -> None:
+    """给某个手机号的用户签一张 MCP 接入令牌（原文只打印这一次）。"""
+    from .services import api_tokens
+
+    init_db()
+    conn = connect()
+    try:
+        phone = normalize_phone(args.phone)
+        if phone is None:
+            sys.exit("手机号看起来不对")
+        user = conn.execute(
+            "SELECT * FROM users WHERE phone = ? AND deactivated_at IS NULL", (phone,)
+        ).fetchone()
+        if user is None:
+            sys.exit(f"手机号 {phone} 没有可用的账号")
+        result = api_tokens.create_token(conn, int(user["id"]), args.name or "CLI 签发")
+        print(f"令牌已签发：{user['name']}（id={result['id']}，名称={result['name']}）")
+        print(f"token（只出现这一次，妥善保存）：{result['token']}")
+        print(f"MCP 地址：{settings.public_base_url.rstrip('/')}/mcp")
+    finally:
+        conn.close()
+
+
+def token_list(args: argparse.Namespace) -> None:
+    from .services import api_tokens
+
+    init_db()
+    conn = connect()
+    try:
+        rows = api_tokens.list_tokens(conn)
+        if args.json:
+            print(json.dumps(rows, ensure_ascii=False, indent=2))
+            return
+        if not rows:
+            print("还没有签发任何 MCP 令牌")
+            return
+        for row in rows:
+            state = "已吊销" if row["revoked_at"] else "有效"
+            used = row["last_used_at"] or "从未"
+            print(f"#{row['id']}｜{row['user_name']}｜{row['name']}｜{state}｜最近使用：{used}")
+    finally:
+        conn.close()
+
+
+def token_revoke(args: argparse.Namespace) -> None:
+    from .services import api_tokens
+
+    init_db()
+    conn = connect()
+    try:
+        if api_tokens.revoke_token(conn, args.id):
+            print(f"令牌 #{args.id} 已吊销")
+        else:
+            print(f"令牌 #{args.id} 不存在或早已吊销")
+    finally:
+        conn.close()
 
 
 def show_plugins(args: argparse.Namespace) -> None:
@@ -370,14 +359,7 @@ def main() -> None:
     p_config.add_argument("--json", action="store_true", help="输出 JSON（脚本用）")
     p_config.set_defaults(func=show_config)
 
-    p_git_pull = sub.add_parser(
-        "git-pull", help="标准 git pull --rebase（服务端自动同步用；重建 index/FTS）"
-    )
-    p_git_pull.add_argument("--allow-dirty", action="store_true", help="工作区脏也尝试 pull")
-    p_git_pull.add_argument("--json", action="store_true", help="输出 JSON（脚本用）")
-    p_git_pull.set_defaults(func=git_pull)
-
-    p_git_push = sub.add_parser("git-push", help="标准 git push（非快进自动 rebase 重试）")
+    p_git_push = sub.add_parser("git-push", help="把 wiki 提交 push 到 remote 作异地备份")
     p_git_push.add_argument("--json", action="store_true", help="输出 JSON（脚本用）")
     p_git_push.set_defaults(func=git_push)
 
@@ -385,18 +367,18 @@ def main() -> None:
     p_git_status.add_argument("--json", action="store_true", help="输出 JSON（脚本用）")
     p_git_status.set_defaults(func=git_status)
 
-    p_sync = sub.add_parser(
-        "sync", help="【兼容】旧的 outbox 逐页重放（新部署请用 git-pull/git-push）"
-    )
-    p_sync.add_argument("--branch", help="outbox 分支，例如 hermes/mac；不给则要求远端恰好一个")
-    p_sync.add_argument("--remote", default="origin", help="git remote 名（默认 origin）")
-    p_sync.add_argument("--dry-run", action="store_true", help="只比对/报告，不写页也不推 main")
-    p_sync.add_argument(
-        "--adopt", action="store_true",
-        help="接入一个已对齐的 clone（只写状态、不重放页面；需要 --branch）",
-    )
-    p_sync.add_argument("--json", action="store_true", help="输出 JSON（发布脚本解析用）")
-    p_sync.set_defaults(func=sync)
+    p_token_create = sub.add_parser("token-create", help="给用户签发 MCP 接入令牌（原文只打印一次）")
+    p_token_create.add_argument("--phone", required=True, help="令牌所属用户的手机号")
+    p_token_create.add_argument("--name", help="令牌名称（例如 mac-dsh）")
+    p_token_create.set_defaults(func=token_create)
+
+    p_token_list = sub.add_parser("token-list", help="列出全部 MCP 令牌（不含原文）")
+    p_token_list.add_argument("--json", action="store_true", help="输出 JSON")
+    p_token_list.set_defaults(func=token_list)
+
+    p_token_revoke = sub.add_parser("token-revoke", help="吊销一张 MCP 令牌")
+    p_token_revoke.add_argument("--id", type=int, required=True, help="令牌编号（token-list 里的 #id）")
+    p_token_revoke.set_defaults(func=token_revoke)
 
     p_admin = sub.add_parser("admin", help="把手机号设为管理员（未注册则建号，可发一次性设密链接）")
     p_admin.add_argument("--phone", required=True)

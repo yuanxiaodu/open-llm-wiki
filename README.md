@@ -11,9 +11,9 @@ An open-source, self-hosted knowledge base maintained by an AI agent. Chat with 
 
 ## 特性
 
-- **智能体维护 wiki**：`read` / `search` / `write_page` / `edit_page` / `lint` 等工具，写页自动维护 `index.md` / `log.md` 并提交 Git；`SCHEMA.md` 是 wiki 自己的 schema，跟页面一起跟踪、同步。
-- **标准 git 同步**：服务器每个回合开始 `pull`、结束 `push`；本地 vault 由一句话触发 `scripts/sync-local.sh`（commit → pull --rebase → push）。冲突停在人面前，不 force push。
-- **管理员手动同步**：`/wiki` 索引页有「同步 wiki」按钮（`POST /api/wiki/sync`），本地 push 后可立即拉取并重建 index/检索。
+- **智能体维护 wiki**：`read` / `search` / `write_page` / `edit_page` / `lint` 等工具，写页自动维护 `index.md` / `log.md` 并提交 Git；`SCHEMA.md` 是 wiki 自己的 schema，跟页面一起跟踪（git 历史/备份）。
+- **MCP 统一接入**：外部客户端（DSH / Claude / Cursor）经 `/mcp` 读库、触发摄入、委托知识工作（`wiki_task`）；不直接写页，知识编译由服务端 agent 统一负责。令牌按人签发，权限与网页一致，见 [docs/MCP.md](docs/MCP.md)。
+- **版本与备份**：服务器 wiki 是唯一事实源；git 历史/版本号/乐观锁照旧；配置了 remote 时回合结束自动 push 作异地备份，被拒报告给人处理，不 pull、不 force push。
 - **多来源摄入**：PDF、Word、PPT、Excel、图片、网页、粘贴文字；长文档走后台分块编译（`ingest_document`）。
 - **多用户**：登录、邀请注册、管理员、只读/建设权限、对话可见范围。
 - **SSE 流式对话**：工具事件、断线续读、消息落库。
@@ -34,9 +34,9 @@ project repo (this repo)                 wiki repo (WIKI_DIR)
 - **项目仓库**只放代码、配置、部署、文档、`app.toml`。
 - **wiki 仓库**只放页面、`SCHEMA.md`、`index.md`、`log.md`、`raw/`；它有独立提交历史、remote 和备份。
 - `WIKI_CONFIG` 指向项目侧配置；`WIKI_DIR` 指向 wiki 仓库（默认 `DATA_DIR/wiki`）。
-- `SCHEMA.md` 是 wiki 自己的 schema，跟页面一起跟踪、同步；`app.toml` 不生成、不覆盖它。
+- `SCHEMA.md` 是 wiki 自己的 schema，跟页面一起跟踪（git 历史/备份）；`app.toml` 不生成、不覆盖它。
 
-如果希望应用直接读写本地 Obsidian vault，把 `WIKI_DIR` 指过去即可；如果像多机部署那样保留一份本地 clone，再用同步脚本发布，见 [docs/OBSIDIAN.md](docs/OBSIDIAN.md)。
+如果希望应用直接读写本地 Obsidian vault（单机），把 `WIKI_DIR` 指过去即可；多机部署时本地 Obsidian 只作只读镜像（clone 后只 pull 不 push），写入一律经 MCP / 网页，见 [docs/OBSIDIAN.md](docs/OBSIDIAN.md)。
 
 ## 快速开始
 
@@ -135,8 +135,9 @@ cd web && pnpm gen:api
 ## 部署
 
 - 通用部署（systemd + Caddy/nginx、单 worker、备份）见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)。
-- 同步（服务器自动 pull/push、本地脚本手动触发）见 [docs/SYNC.md](docs/SYNC.md)。
-- 项目与 wiki 仓库的边界、Obsidian 同步见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 与 [docs/OBSIDIAN.md](docs/OBSIDIAN.md)。
+- MCP 接入（外部客户端读库/摄入/委托、令牌签发）见 [docs/MCP.md](docs/MCP.md)。
+- 版本与备份（git 历史、备份 push、本地备份档）见 [docs/SYNC.md](docs/SYNC.md)。
+- 项目与 wiki 仓库的边界、Obsidian 只读镜像见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 与 [docs/OBSIDIAN.md](docs/OBSIDIAN.md)。
 - 一个真实部署案例（私有 fork + 书稿阅读器插件）见 [docs/DEPLOYMENT_CASE_PMWIKI.md](docs/DEPLOYMENT_CASE_PMWIKI.md)。
 
 生产环境必须使用单 worker：写锁、对话执行守卫和后台摄入队列都是进程内状态。

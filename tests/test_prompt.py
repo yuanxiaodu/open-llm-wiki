@@ -102,10 +102,10 @@ def test_skill_keeps_the_hard_rules():
     assert "查询结果是否沉淀由你自己判断" in text
     assert "写页优先于凑清单" in text
     assert "SCHEMA.md" in text and "index.md" in text and "log.md" in text
-    # 2026-12-16：第二写者是本地 DSH（原版 llm-wiki 2.1.0），走标准 git 三方合并。
-    assert "第二写者（本地 DSH）" in text
-    assert "merge=union" in text
-    assert "保留现有排版与摘要" in text
+    # 2026-12-26（B 方案）：本地 vault 双写退役，外部客户端经 MCP 委托，不直接写页。
+    assert "外部客户端（MCP 委托）" in text
+    assert "不直接写页" in text
+    assert "origin='mcp'" in text
 
 
 def test_skill_never_reintroduces_private_chat_isolation():

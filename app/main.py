@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -18,14 +19,16 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.routing import Route
 
 from .config import DEFAULT_SITE_NAME, PROJECT_ROOT, settings
 from .db import connect, init_db, seal_orphan_agent_messages
+from .mcp.server import build_mcp_asgi, wiki_mcp
 from .observability import RequestIDMiddleware, configure_logging, init_sentry
 from .plugins import get_plugins
 from .routers import api
 from .routers.api.auth import healthz as _healthz
-from .services import document_ingest, git_sync
+from .services import agent_tasks, document_ingest
 from .wiki import repo, store
 
 SESSION_MAX_AGE = 30 * 24 * 3600
@@ -54,10 +57,8 @@ async def lifespan(app: FastAPI):
     repo.ensure_repo()
     conn = connect()
     try:
-        # 2026-11-13：服务端自动同步。启动先 pull 一次，把本地 Hermes 已经推上来的
-        # 提交拿进来；冲突则拒绝启动（带着冲突写页会提交到 detached HEAD）。
-        # 没有 remote 的单机 vault/测试自动跳过。
-        git_sync.pull_on_startup(conn)
+        # 2026-12-26：本地 vault 双写架构退役，启动不再 pull——服务器 wiki 是唯一
+        # 事实源，remote 只作回合结束的备份 push（app/services/git_sync.py）。
         # S5（计划 §1/§7）：把 data/wiki 幂等地准备成 Hermes 物理 vault —— 建目录、
         # 补 SCHEMA.md/index.md/log.md、迁移旧平文件布局（一次 commit）。读接口的
         # 契约（index/schema/log/lint、path 目录树）全都以这个布局为前提，所以它和
@@ -78,9 +79,20 @@ async def lifespan(app: FastAPI):
     if interrupted:
         print(f"启动时把 {interrupted} 个长文摄入任务标记为中断", flush=True)
     document_ingest.resume_pending()
+    # MCP 委托任务要在主事件循环上起轮（MCP 工具跑在 worker 线程）；把循环引用
+    # 交给 agent_tasks。TestClient 的 lifespan 也走这里，测试同样拿得到。
+    agent_tasks.MAIN_LOOP = asyncio.get_running_loop()
+    # MCP streamable HTTP 的会话管理器要随宿主 lifespan 跑（挂载的子应用 lifespan
+    # 不会被 Starlette 自动执行）；stateless 模式下它按请求建临时 transport。
+    # **每次 lifespan 重建**：SDK 的 session manager 一次性（run() 只许进一次），
+    # 而测试套件每个用例都起一次 TestClient lifespan——重建拿到新 manager，
+    # 生产只起一次则无感。挂载点经 _McpDispatch 动态转发，不抱着旧 manager。
+    _mcp_holder["asgi"] = build_mcp_asgi()
     try:
-        yield
+        async with wiki_mcp.session_manager.run():
+            yield
     finally:
+        _mcp_holder["asgi"] = None
         for plugin in plugins:
             plugin.shutdown()
 
@@ -122,6 +134,43 @@ app.add_middleware(RequestIDMiddleware)
 # 落进下面那条 SPA 回退，拿到的是 index.html 而不是 404——裁定 R-S3-1 认这个形状：
 # 那些资产已经不存在，回一个空壳页比回一个 404 更不突兀（前端路由自己会判）。
 app.include_router(api.router)
+
+# MCP（B 方案）：streamable HTTP 挂在 /mcp，Bearer 鉴权，stateless。必须在 SPA
+# catch-all 之前注册（Starlette 按注册顺序匹配）。子应用内部路由是 "/"，
+# 挂载后对外就是 /mcp/ 与 /mcp/…。会话管理器随上面的 lifespan 跑。
+_mcp_holder: dict = {"asgi": None}
+
+
+class _McpDispatch:
+    """动态转发到当前 lifespan 建出的 MCP 子应用（纯 ASGI，不缓冲 body，SSE 不受影响）。
+
+    裸 /mcp 与 /mcp/… 都走这里：Starlette 1.9 的 Mount("/mcp") 只匹配 /mcp/…
+    （正则要求后面跟 /），而 MCP 客户端 POST 的恰恰是不带尾斜杠的 /mcp——
+    所以另注册一条精确路由，把路径改写成子应用认识的 "/" 再转发。
+    """
+
+    def __init__(self, exact: bool = False):
+        self.exact = exact
+
+    async def __call__(self, scope, receive, send):
+        asgi = _mcp_holder["asgi"]
+        if asgi is None:
+            response = JSONResponse({"error": "MCP 服务还没就绪"}, status_code=503)
+            await response(scope, receive, send)
+            return
+        if self.exact:
+            scope = dict(scope)
+            scope["path"] = "/"
+            scope["raw_path"] = b"/"
+        await asgi(scope, receive, send)
+
+
+app.mount("/mcp", _McpDispatch())
+# 与挂载同一批注册（catch-all 之前）；GET/POST/DELETE 是 streamable HTTP 的全部方法。
+app.router.routes.append(
+    Route("/mcp", endpoint=_McpDispatch(exact=True), methods=["GET", "POST", "DELETE"],
+          include_in_schema=False)
+)
 
 # S3 的前端构建产物（`cd web && corepack pnpm build`，DEPLOY.md §2 的 rsync 清单
 # 把 web/dist 一起送上机）。目录在就挂 /assets（Vite 出的静态资源），不在就什么都不挂。

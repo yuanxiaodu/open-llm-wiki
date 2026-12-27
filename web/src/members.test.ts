@@ -1,8 +1,10 @@
 // 成员页纯函数：邀请链接拼接、角色/状态人话、停用按钮判据、姓名校验、
-// 站点设置与权限字段归一化（2026-10-30 管理页改造）。
+// 站点设置与权限字段归一化（2026-10-30 管理页改造）、统一生命周期表的行规则
+// （2026-12-27 三 Tab 改造）。
 import { describe, expect, it } from "vitest";
 import {
   MEMBER_NAME_MAX,
+  buildPeopleRows,
   canRemove,
   invitePurposeLabel,
   inviteState,
@@ -15,6 +17,7 @@ import {
   roleLabel,
   validMemberName,
 } from "./members.ts";
+import type { Invite, Member } from "./members.ts";
 
 describe("normalizeMembers：剔掉坏行，权限/用途字段归一", () => {
   it("剔掉坏行；缺字段给兜底；can_build_wiki 缺省 true", () => {
@@ -113,5 +116,138 @@ describe("人话与判据", () => {
     expect(validMemberName(" 张三 ")).toBe(true);
     expect(validMemberName("   ")).toBe(false);
     expect(validMemberName("a".repeat(MEMBER_NAME_MAX + 1))).toBe(false);
+  });
+});
+
+// ---------- 统一生命周期表（2026-12-27） ----------
+
+function member(over: Partial<Member> = {}): Member {
+  return {
+    id: 2,
+    name: "张三",
+    phone: "",
+    role: "member",
+    created_at: "2026-10-01T00:00:00+00:00",
+    last_login_at: null,
+    deactivated_at: null,
+    can_build_wiki: true,
+    ...over,
+  };
+}
+
+function invite(over: Partial<Invite> = {}): Invite {
+  return {
+    id: 10,
+    name: "李婷",
+    token: "t",
+    purpose: "register",
+    user_id: null,
+    used_count: 0,
+    first_opened_at: null,
+    revoked_at: null,
+    created_at: "2026-12-01T00:00:00+00:00",
+    ...over,
+  };
+}
+
+describe("buildPeopleRows：成员与邀请合并成统一生命周期表", () => {
+  it("活跃成员一行：状态=活跃，无重置徽标", () => {
+    const rows = buildPeopleRows([member()], []);
+    expect(rows).toHaveLength(1);
+    const row = rows[0];
+    expect(row.kind).toBe("member");
+    if (row.kind !== "member") return;
+    expect(row.name).toBe("张三");
+    expect(row.statusLabel).toBe("活跃");
+    expect(row.off).toBe(false);
+    expect(row.isAdmin).toBe(false);
+    expect(row.resetPending).toBe(false);
+    expect(row.member.id).toBe(2);
+  });
+
+  it("已停用成员一行：状态=已停用（off=true）", () => {
+    const rows = buildPeopleRows([member({ deactivated_at: "2026-12-01T00:00:00+00:00" })], []);
+    expect(rows).toHaveLength(1);
+    const row = rows[0];
+    if (row.kind !== "member") throw new Error("应是成员行");
+    expect(row.statusLabel).toBe("已停用");
+    expect(row.off).toBe(true);
+  });
+
+  it("管理员也成行（自助改名/重置入口不丢），isAdmin=true", () => {
+    const rows = buildPeopleRows([member({ id: 1, role: "admin", name: "管理员" })], []);
+    expect(rows).toHaveLength(1);
+    const row = rows[0];
+    if (row.kind !== "member") throw new Error("应是成员行");
+    expect(row.isAdmin).toBe(true);
+    expect(row.statusLabel).toBe("活跃");
+  });
+
+  it("未作废未使用的 register 邀请 → 「已邀请」行（姓名=邀请名）", () => {
+    const rows = buildPeopleRows([], [invite()]);
+    expect(rows).toHaveLength(1);
+    const row = rows[0];
+    expect(row.kind).toBe("invited");
+    if (row.kind !== "invited") return;
+    expect(row.name).toBe("李婷");
+    expect(row.statusLabel).toBe("已邀请");
+    expect(row.invite.id).toBe(10);
+    // 没有名字的邀请兜底
+    const unnamed = buildPeopleRows([], [invite({ name: "" })]);
+    expect(unnamed[0].name).toBe("（没有名字）");
+  });
+
+  it("已使用/已作废的邀请不进表（历史归管理员日志）", () => {
+    expect(buildPeopleRows([], [invite({ used_count: 1 })])).toEqual([]);
+    expect(buildPeopleRows([], [invite({ revoked_at: "2026-12-02T00:00:00+00:00" })])).toEqual([]);
+    expect(
+      buildPeopleRows([], [invite({ used_count: 1, revoked_at: "2026-12-02T00:00:00+00:00" })]),
+    ).toEqual([]);
+  });
+
+  it("reset 邀请不单独成行：未作废未使用 → 对应成员行 resetPending=true，别人没有", () => {
+    const rows = buildPeopleRows(
+      [member({ id: 2 }), member({ id: 3, name: "王五" })],
+      [invite({ purpose: "reset", user_id: 2 })],
+    );
+    expect(rows).toHaveLength(2); // 没有第三行
+    const zhang = rows[0];
+    const wang = rows[1];
+    if (zhang.kind !== "member" || wang.kind !== "member") throw new Error("应都是成员行");
+    expect(zhang.resetPending).toBe(true);
+    expect(wang.resetPending).toBe(false);
+  });
+
+  it("已使用/已作废的 reset 邀请不亮徽标", () => {
+    expect(
+      buildPeopleRows([member()], [invite({ purpose: "reset", user_id: 2, used_count: 1 })])[0],
+    ).toMatchObject({ resetPending: false });
+    expect(
+      buildPeopleRows(
+        [member()],
+        [invite({ purpose: "reset", user_id: 2, revoked_at: "2026-12-02T00:00:00+00:00" })],
+      )[0],
+    ).toMatchObject({ resetPending: false });
+  });
+
+  it("reset 邀请 user_id 为空/指向不存在的人：不成行也不亮徽标，不炸", () => {
+    expect(buildPeopleRows([member()], [invite({ purpose: "reset", user_id: null })])).toHaveLength(1);
+    const rows = buildPeopleRows([member()], [invite({ purpose: "reset", user_id: 99 })]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ resetPending: false });
+  });
+
+  it("顺序：成员在前（保持原序），待注册邀请在后；key 不撞", () => {
+    const rows = buildPeopleRows(
+      [member({ id: 1, role: "admin" }), member({ id: 2 }), member({ id: 3, deactivated_at: "x" })],
+      [invite({ id: 10 }), invite({ id: 11, name: "赵六" })],
+    );
+    expect(rows.map((r) => r.key)).toEqual(["m-1", "m-2", "m-3", "i-10", "i-11"]);
+    expect(new Set(rows.map((r) => r.key)).size).toBe(rows.length);
+    expect(rows.map((r) => r.kind)).toEqual(["member", "member", "member", "invited", "invited"]);
+  });
+
+  it("空输入 → 空表", () => {
+    expect(buildPeopleRows([], [])).toEqual([]);
   });
 });

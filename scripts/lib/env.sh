@@ -15,7 +15,7 @@
 #     值开头的 ~/ 与 $HOME / ${HOME} 会展开。注意应用侧 app/config.py 不展开 $HOME，
 #     所以「应用要读的变量」别写成 $HOME/...，只有 WIKI_* 这类脚本变量可以。
 #   * 已存在的同名环境变量优先（哪怕它是空串）——命令行临时覆盖 .env 照样生效：
-#       WIKI_SERVER_IP=1.2.3.4 scripts/sync_vault_wiki.sh
+#       WIKI_SERVER_IP=1.2.3.4 scripts/your-deploy.sh
 #     这跟 app/config.py 的 os.environ.setdefault 是同一个口径。
 #   * 不剥行内注释：.env 里不要在值后面写说明，写在同一行会被当成值的一部分。
 #

@@ -234,6 +234,13 @@ export function SessionList({
           </button>
           {sub !== "" && <span className="sub">{sub}</span>}
         </div>
+        {/* MCP 委托会话的小徽标（B 方案）：外部客户端经 /mcp 开的任务会话。
+            与 ⋯ 一样是 .ti 的兄弟，永远留在标题同一行。 */}
+        {s.origin === "mcp" && (
+          <span className="pill mini mcp-tag" title="外部客户端经 MCP 委托的会话">
+            MCP
+          </span>
+        )}
         {owner && (
           <div className="menu-wrap" ref={menuFor === s.id ? menuRef : undefined}>
             <button

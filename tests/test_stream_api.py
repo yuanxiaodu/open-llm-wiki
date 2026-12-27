@@ -861,15 +861,16 @@ def test_posting_again_while_the_agent_is_writing_is_409(
     api_login(client, MEMBER_PHONE, MEMBER_PASSWORD)
     mock_openai.reset(tool_name="search", tool_args=SEARCH_ARGS)
     entered, release = threading.Event(), threading.Event()
-    tool = next(t for t in WIKI_TOOLS if t.name == "search")
-    original = tool.on_invoke_tool
+    # B 方案：工具经 MCP 回环跑，blocking 打在共享实现上（与 test_runner_stream 同口径）。
+    from app.agent import tools as wiki_tools
+    original = wiki_tools._search
 
-    async def blocking(ctx, input_str):
+    def blocking(conn, query, scope, message_owner_id=None):
         entered.set()
-        await asyncio.get_running_loop().run_in_executor(None, release.wait, 60)
-        return await original(ctx, input_str)
+        release.wait(60)
+        return original(conn, query, scope, message_owner_id)
 
-    monkeypatch.setattr(tool, "on_invoke_tool", blocking)
+    monkeypatch.setattr(wiki_tools, "_search", blocking)
     url = f"/api/chat/{sid}/messages"
 
     assert client.post(url, data={"content": HUMAN}).status_code == 200

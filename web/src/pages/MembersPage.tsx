@@ -1,32 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { ApiError, apiGet, apiPatch, apiPost, apiPostForm, errText } from "../api.ts";
 import { useIdentity } from "../useIdentity.ts";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { Modal } from "../components/Modal.tsx";
+import { Tabs } from "../components/Tabs.tsx";
+import type { TabItem } from "../components/Tabs.tsx";
+import { McpPanel } from "./McpPanel.tsx";
 import {
   MEMBER_NAME_MAX,
+  buildPeopleRows,
   canRemove,
-  invitePurposeLabel,
-  inviteState,
   inviteUrl,
-  joinedLabel,
-  memberStatus,
   normalizeMembers,
   normalizeSiteSettings,
-  openedLabel,
-  roleLabel,
   validMemberName,
 } from "../members.ts";
 import type { ChatVisibility, Invite, Member, MembersData, SiteSettings } from "../members.ts";
 
-// 管理与设置页（`/members`，管理员）：站点设置 + 成员表 + 邀请链接。
+// 管理与设置页（`/members`，管理员）：三个 Tab——人员 / MCP 接入 / 站点设置。
 //
-// 2026-10-30 委托人裁定把原来三块（成员 / 注册邀请 / 重置邀请）重排成三块：
-//   - **站点设置**：对话可见范围（all / own），改完立刻生效；
-//   - **成员表**：每个非管理员一个"可建设 wiki"开关（摄入材料 + 改 wiki 共用一档权限）；
-//   - **邀请**：注册与重置合成一张表，用"用途"一列区分；两种链接都是一次性。
+// 2026-12-27 信息架构裁定：原来四块堆叠（站点设置 / 成员表 / 邀请表 / MCP 接入）
+// 收成三个 Tab：
+//   - **人员**（默认）：统一生命周期表（buildPeopleRows），成员与邀请合并——
+//     每个成员一行（含管理员：权限列「全部权限」、不摆停用），未作废未使用的注册
+//     邀请成「已邀请」行（操作=作废），reset 邀请不成行、在对应成员行摆
+//     「重置链接待用」徽标；已使用/已作废的邀请不进表（历史归管理员日志）。
+//     顶部「添加成员」表单照旧：姓名 → POST invites → 一次性链接面板。
+//   - **MCP 接入**：渲染 McpPanel；tabpanel 容器保留 id="mcp" 锚点，
+//     旧 /mcp 重定向到 /members#mcp，落地由 hash 深链激活本 Tab（锚点滚动做法退场）。
+//   - **站点设置**：对话可见范围（all / own），改完立刻生效。
 //
 // 权限口径：**不只看 sessionStorage.role**——角色只决定菜单显不显示入口；进页面一律
 // 真打 `GET /api/members` 与 `GET /api/admin/settings`，任一回 403 就渲染"只有管理员
@@ -48,6 +52,15 @@ interface TokenPanel {
   link: string;
 }
 
+type AdminTab = "people" | "mcp" | "settings";
+
+/** MCP 面板的 tabpanel 容器保留 id="mcp"：/members#mcp 深链落点。 */
+const ADMIN_TABS: TabItem[] = [
+  { key: "people", label: "人员" },
+  { key: "mcp", label: "MCP 接入", panelId: "mcp" },
+  { key: "settings", label: "站点设置" },
+];
+
 function originOf(): string {
   if (typeof window === "undefined") return "";
   return window.location.origin;
@@ -68,88 +81,19 @@ function withPermission(
   };
 }
 
-function InviteRow({
-  invite,
-  onCopyLink,
-  onRevoke,
-}: {
-  invite: Invite;
-  onCopyLink: string;
-  onRevoke: () => void;
-}) {
-  const revoked = invite.revoked_at !== null;
-  return (
-    <tr className={revoked ? "invite-row revoked" : "invite-row"}>
-      <td className="invite-name">{invite.name || "（没有名字）"}</td>
-      <td>{invitePurposeLabel(invite.purpose)}</td>
-      <td className="invite-link">
-        <code>{onCopyLink}</code>
-        <CopyButton text={onCopyLink} label="复制" className="btn mini" />
-      </td>
-      <td>{inviteState(invite)}</td>
-      <td>{openedLabel(invite)}</td>
-      <td>
-        {revoked ? (
-          <span className="muted">已作废</span>
-        ) : (
-          <button type="button" className="btn mini danger" onClick={onRevoke}>
-            作废
-          </button>
-        )}
-      </td>
-    </tr>
-  );
-}
-
-function InviteTable({
-  invites,
-  emptyText,
-  origin,
-  onRevoke,
-}: {
-  invites: Invite[];
-  emptyText: string;
-  origin: string;
-  onRevoke: (invite: Invite) => void;
-}) {
-  if (invites.length === 0) return <p className="muted member-empty">{emptyText}</p>;
-  return (
-    <div className="table-scroll">
-      <table className="data-table">
-        <thead>
-          <tr>
-            <th scope="col">姓名</th>
-            <th scope="col">用途</th>
-            <th scope="col">链接</th>
-            <th scope="col">状态</th>
-            <th scope="col">首次点开</th>
-            <th scope="col">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          {invites.map((invite) => (
-            <InviteRow
-              invite={invite}
-              key={invite.id}
-              onCopyLink={inviteUrl(origin, invite.token)}
-              onRevoke={() => onRevoke(invite)}
-            />
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 export function MembersPage() {
   const me = useIdentity();
   const meId = me?.id ?? null;
+  const { hash } = useLocation();
 
   const [data, setData] = useState<MembersData | null>(null);
   const [loading, setLoading] = useState(true);
   const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<{ level: "ok" | "err"; text: string } | null>(null);
+
+  /** 当前 Tab：落 #mcp 深链直接激活 MCP 接入，其余默认人员。 */
+  const [tab, setTab] = useState<AdminTab>(() => (hash === "#mcp" ? "mcp" : "people"));
 
   /** 站点设置：settings = 后端已保存的值；visibility = 单选里正在选的值。 */
   const [settings, setSettings] = useState<SiteSettings | null>(null);
@@ -223,6 +167,12 @@ export function MembersPage() {
       seq.current += 1;
     };
   }, [load]);
+
+  // /mcp 重定向到 /members#mcp：hash 深链激活 MCP Tab（旧的锚点滚动做法退场——
+  // 内容收进 Tab 后滚动没有意义，直接把那一页摆出来）。
+  useEffect(() => {
+    if (hash === "#mcp") setTab("mcp");
+  }, [hash]);
 
   function rememberFocus() {
     returnFocus.current =
@@ -427,6 +377,8 @@ export function MembersPage() {
     );
   }
 
+  const peopleRows = buildPeopleRows(data.users, data.invites);
+
   return (
     <div className="paper-page">
       <div className="paper-page-inner">
@@ -460,175 +412,211 @@ export function MembersPage() {
               <code>{tokenPanel.link}</code>
               <CopyButton text={tokenPanel.link} />
             </p>
-            <p className="token-hint">这条链接只显示这一次；刷新后要去下面的邀请表里找。</p>
+            <p className="token-hint">这条链接只显示这一次；刷新后找不回来，请现在就复制保存。</p>
           </section>
         )}
 
-        <section className="paper-section" aria-labelledby="settings-title">
-          <h2 id="settings-title">站点设置</h2>
-          {settings === null ? (
-            <div className="vault-error">
-              <div className="banner err" role="alert">
-                {settingsError || "站点设置没取到"}
-              </div>
-              <div className="acts">
-                <button type="button" className="btn" onClick={() => void load()}>
-                  重试
-                </button>
-              </div>
-            </div>
-          ) : (
-            <>
-              <fieldset className="setting-group">
-                <legend className="setting-legend">对话可见范围</legend>
-                <label className="setting-option">
-                  <input
-                    type="radio"
-                    name="chat_visibility"
-                    value="all"
-                    checked={visibility === "all"}
-                    onChange={() => setVisibility("all")}
-                  />
-                  <span>
-                    所有人可见
-                    <span className="setting-hint">成员能看到并参与全站会话（默认）</span>
-                  </span>
+        <Tabs
+          items={ADMIN_TABS}
+          activeKey={tab}
+          onChange={(key) => setTab(key as AdminTab)}
+          idBase="admin"
+          ariaLabel="管理与设置"
+        >
+          {tab === "people" && (
+            <section className="paper-section" aria-labelledby="people-title">
+              <h2 id="people-title">人员</h2>
+              <form className="inline-form" onSubmit={(e) => void createInvite(e)}>
+                <label className="sr" htmlFor="invite-name">
+                  受邀人姓名
                 </label>
-                <label className="setting-option">
-                  <input
-                    type="radio"
-                    name="chat_visibility"
-                    value="own"
-                    checked={visibility === "own"}
-                    onChange={() => setVisibility("own")}
-                  />
-                  <span>
-                    成员只看自己的
-                    <span className="setting-hint">各自的会话只对本人可见；管理员仍看全部</span>
-                  </span>
-                </label>
-              </fieldset>
-              <p className="setting-note">管理员始终能看到全部会话，不受这个开关影响。</p>
-              <div className="acts">
-                <button
-                  type="button"
-                  className="btn pri"
-                  disabled={savingSettings || visibility === settings.chat_visibility}
-                  onClick={() => void saveSettings()}
-                >
-                  {savingSettings ? "保存中…" : "保存设置"}
+                <input
+                  id="invite-name"
+                  className="input"
+                  value={inviteName}
+                  onChange={(e) => setInviteName(e.target.value)}
+                  placeholder="受邀人姓名"
+                  maxLength={MEMBER_NAME_MAX}
+                />
+                <button type="submit" className="btn pri" disabled={creating || inviteName.trim() === ""}>
+                  {creating ? "添加中…" : "添加成员"}
                 </button>
-              </div>
-            </>
+              </form>
+              {peopleRows.length === 0 ? (
+                <p className="muted member-empty">还没有成员，也没有待注册的邀请。</p>
+              ) : (
+                <div className="table-scroll">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">姓名</th>
+                        <th scope="col">状态</th>
+                        <th scope="col">建设权限</th>
+                        <th scope="col">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {peopleRows.map((row) => {
+                        if (row.kind === "invited") {
+                          return (
+                            <tr className="invite-row" key={row.key}>
+                              <td>
+                                <span className="user-name">{row.name}</span>
+                              </td>
+                              <td>
+                                <span className="pill mini">{row.statusLabel}</span>
+                              </td>
+                              <td>
+                                <span className="muted">—</span>
+                              </td>
+                              <td className="row-actions">
+                                <button
+                                  type="button"
+                                  className="btn mini danger"
+                                  onClick={() => openRevoke(row.invite)}
+                                >
+                                  作废
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        }
+                        const user = row.member;
+                        return (
+                          <tr className={row.off ? "user-row off" : "user-row"} key={row.key}>
+                            <td>
+                              <span className="user-name">{user.name}</span>
+                              {user.id === meId && <span className="muted">（我）</span>}
+                              {row.resetPending && (
+                                <span
+                                  className="pill mini reset-tag"
+                                  title="已生成重置口令链接，等本人使用；链接只显示一次，要重发就再点「重置口令」。"
+                                >
+                                  重置链接待用
+                                </span>
+                              )}
+                            </td>
+                            <td>{row.statusLabel}</td>
+                            <td>
+                              {row.isAdmin ? (
+                                <span className="muted">全部权限</span>
+                              ) : row.off ? (
+                                <span className="muted">—</span>
+                              ) : (
+                                <label
+                                  className="perm-toggle"
+                                  title={
+                                    user.can_build_wiki
+                                      ? "关闭后只能查询、搜索、阅读；不能摄入材料或改/删已有页（查询结果仍可整理成查询/对照/摘要页）"
+                                      : "打开后可以摄入材料、让智能体建/改/删 wiki 页"
+                                  }
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={user.can_build_wiki}
+                                    disabled={permissionBusy === user.id}
+                                    onChange={() => void togglePermission(user)}
+                                  />
+                                  可建设 wiki
+                                </label>
+                              )}
+                            </td>
+                            <td className="row-actions">
+                              {row.off && !row.isAdmin ? (
+                                <span className="muted">—</span>
+                              ) : (
+                                <>
+                                  <button type="button" className="btn mini" onClick={() => openRename(user)}>
+                                    改名
+                                  </button>
+                                  <button type="button" className="btn mini" onClick={() => openReset(user)}>
+                                    重置口令
+                                  </button>
+                                  {canRemove(user, meId) && (
+                                    <button
+                                      type="button"
+                                      className="btn mini danger"
+                                      onClick={() => openRemove(user)}
+                                    >
+                                      停用
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
           )}
-        </section>
 
-        <section className="paper-section" aria-labelledby="members-title">
-          <h2 id="members-title">
-            成员<span className="count">{data.users.length} 人</span>
-          </h2>
-          <div className="table-scroll">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">姓名</th>
-                  <th scope="col">角色</th>
-                  <th scope="col">权限</th>
-                  <th scope="col">加入时间</th>
-                  <th scope="col">状态</th>
-                  <th scope="col">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.users.map((user) => {
-                  const status = memberStatus(user);
-                  return (
-                    <tr className={status.off ? "user-row off" : "user-row"} key={user.id}>
-                      <td>
-                        <span className="user-name">{user.name}</span>
-                        {user.id === meId && <span className="muted">（我）</span>}
-                      </td>
-                      <td>{roleLabel(user.role)}</td>
-                      <td>
-                        {user.role === "admin" ? (
-                          <span className="muted">全部权限</span>
-                        ) : (
-                          <label
-                            className="perm-toggle"
-                            title={
-                              user.can_build_wiki
-                                ? "关闭后只能查询、搜索、阅读；不能摄入材料或改/删已有页（查询结果仍可整理成查询/对照/摘要页）"
-                                : "打开后可以摄入材料、让智能体建/改/删 wiki 页"
-                            }
-                          >
-                            <input
-                              type="checkbox"
-                              checked={user.can_build_wiki}
-                              disabled={permissionBusy === user.id}
-                              onChange={() => void togglePermission(user)}
-                            />
-                            可建设 wiki
-                          </label>
-                        )}
-                      </td>
-                      <td>{joinedLabel(user)}</td>
-                      <td>{status.label}</td>
-                      <td className="row-actions">
-                        <button type="button" className="btn mini" onClick={() => openRename(user)}>
-                          改名
-                        </button>
-                        <button type="button" className="btn mini" onClick={() => openReset(user)}>
-                          重置口令
-                        </button>
-                        {canRemove(user, meId) && (
-                          <button
-                            type="button"
-                            className="btn mini danger"
-                            onClick={() => openRemove(user)}
-                          >
-                            停用
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
+          {tab === "mcp" && <McpPanel />}
 
-        <section className="paper-section" aria-labelledby="invites-title">
-          <h2 id="invites-title">
-            邀请链接<span className="count">{data.invites.length} 条</span>
-          </h2>
-          <form className="inline-form" onSubmit={(e) => void createInvite(e)}>
-            <label className="sr" htmlFor="invite-name">
-              受邀人姓名
-            </label>
-            <input
-              id="invite-name"
-              className="input"
-              value={inviteName}
-              onChange={(e) => setInviteName(e.target.value)}
-              placeholder="受邀人姓名"
-              maxLength={MEMBER_NAME_MAX}
-            />
-            <button type="submit" className="btn pri" disabled={creating || inviteName.trim() === ""}>
-              {creating ? "生成中…" : "新建邀请"}
-            </button>
-          </form>
-          <InviteTable
-            invites={data.invites}
-            emptyText="还没有邀请。"
-            origin={originOf()}
-            onRevoke={openRevoke}
-          />
-        </section>
-
-        <footer className="paper-foot">
-          停用成员不会删除历史消息、引注与版本；他们只是不能再登录。
-        </footer>
+          {tab === "settings" && (
+            <section className="paper-section" aria-labelledby="settings-title">
+              <h2 id="settings-title">站点设置</h2>
+              {settings === null ? (
+                <div className="vault-error">
+                  <div className="banner err" role="alert">
+                    {settingsError || "站点设置没取到"}
+                  </div>
+                  <div className="acts">
+                    <button type="button" className="btn" onClick={() => void load()}>
+                      重试
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <fieldset className="setting-group">
+                    <legend className="setting-legend">对话可见范围</legend>
+                    <label className="setting-option">
+                      <input
+                        type="radio"
+                        name="chat_visibility"
+                        value="all"
+                        checked={visibility === "all"}
+                        onChange={() => setVisibility("all")}
+                      />
+                      <span>
+                        所有人可见
+                        <span className="setting-hint">成员能看到并参与全站会话（默认）</span>
+                      </span>
+                    </label>
+                    <label className="setting-option">
+                      <input
+                        type="radio"
+                        name="chat_visibility"
+                        value="own"
+                        checked={visibility === "own"}
+                        onChange={() => setVisibility("own")}
+                      />
+                      <span>
+                        成员只看自己的
+                        <span className="setting-hint">各自的会话只对本人可见；管理员仍看全部</span>
+                      </span>
+                    </label>
+                  </fieldset>
+                  <p className="setting-note">管理员始终能看到全部会话，不受这个开关影响。</p>
+                  <div className="acts">
+                    <button
+                      type="button"
+                      className="btn pri"
+                      disabled={savingSettings || visibility === settings.chat_visibility}
+                      onClick={() => void saveSettings()}
+                    >
+                      {savingSettings ? "保存中…" : "保存设置"}
+                    </button>
+                  </div>
+                </>
+              )}
+            </section>
+          )}
+        </Tabs>
       </div>
 
       {modal !== null && modal.kind === "rename" && (

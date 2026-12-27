@@ -435,17 +435,6 @@
   overflow: hidden;
 }
 
-.vault-sync-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 36px 0;
-}
-
-.vault-sync-bar .vault-sub {
-  margin: 0;
-}
-
 .vault-scroll {
   height: 100%;
   overflow: auto;
@@ -1466,6 +1455,14 @@
   cursor: progress;
 }
 
+/* 统一生命周期表：重置链接待用的小徽标（主色淡底，与 .pill.on / MCP 徽标同一个调子）。 */
+.user-row .reset-tag {
+  margin-left: 8px;
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(15, 118, 110, 0.06);
+}
+
 .member-empty {
   margin: 6px 0 0;
   font-size: 13px;
@@ -1497,6 +1494,86 @@
   font-family: var(--mono);
   font-size: 11.5px;
   overflow-wrap: anywhere;
+}
+
+/* MCP 接入面板（管理页第四块 /members#mcp）：令牌表与配置示例。表格/表单/一次性面板复用成员页那套。 */
+.mcp-panel > section {
+  margin-top: 24px;
+}
+
+/* 面板子块标题：比管理页块标题 h2 低一级（h3），视觉与 .paper-section h2 同一个调子。 */
+.mcp-panel h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted-strong);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+}
+
+.mcp-panel h3 .count {
+  color: var(--muted-strong);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.token-row.revoked {
+  color: var(--muted-strong);
+}
+
+.token-name {
+  font-weight: 600;
+}
+
+.mcp-config {
+  margin: 10px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel2);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-x: auto;
+}
+
+/* 一键接入（2026-12-27）：指令预览 + 一键复制 + 可发送给常见智能体。
+   手动配置退场——指令本身含连接参数与参考配置，由各智能体自行接入。 */
+.mcp-connect-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 12px 0 4px;
+  font-size: 13px;
+  color: var(--muted-strong);
+}
+
+.mcp-preview-title {
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--muted-strong);
+}
+
+.mcp-kit-preview {
+  max-height: 320px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.send-to {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 10px 0 4px;
 }
 
 .token-panel {

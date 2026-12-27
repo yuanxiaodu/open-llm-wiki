@@ -80,6 +80,12 @@ export interface SessionCore {
   status: "active" | "archived" | string;
   started_at: string;
   last_message_at: string | null;
+  /**
+   * 会话来源（B 方案）：web = 网页里开的；mcp = 外部客户端经 MCP 委托服务端 agent 的。
+   * 列表与详情都带（chat_sessions.origin，迁移 0014 默认 'web'）；旧响应可能没有
+   * 这一列，缺省按 web 对待（不显示徽标）。
+   */
+  origin?: "web" | "mcp" | string;
 }
 
 /** outcome 里动过的一页：页面路径 + 动作（对话页不再展示，解析保留）。 */

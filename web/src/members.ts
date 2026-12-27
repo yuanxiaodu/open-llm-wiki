@@ -212,3 +212,74 @@ export function validMemberName(name: string): boolean {
   const clean = (name ?? "").trim();
   return clean !== "" && clean.length <= MEMBER_NAME_MAX;
 }
+
+// ---------- 统一生命周期表（2026-12-27 管理页三 Tab 改造） ----------
+//
+// 成员与邀请合并成一张「人员」表，行规则：
+//   - 每个成员一行（含管理员）：活跃/已停用；管理员权限列摆「全部权限」、不摆停用
+//     （后端 deactivate 只认 role='member'），改名/重置入口保留；
+//   - 未作废未使用的 register 邀请 → 「已邀请」行（姓名=邀请名），操作=作废；
+//   - reset 邀请不单独成行：未作废未使用时在 user_id 对应成员行摆「重置链接待用」徽标；
+//   - 已使用/已作废的邀请不进表（历史归管理员日志）。
+
+export type PeopleRow =
+  | {
+      kind: "member";
+      /** React key：m-{id}，与邀请行的 i-{id} 不会撞。 */
+      key: string;
+      name: string;
+      member: Member;
+      isAdmin: boolean;
+      /** 已停用（deactivated_at 非空）。 */
+      off: boolean;
+      statusLabel: string;
+      /** 有未作废未使用的重置链接：行内摆小徽标。 */
+      resetPending: boolean;
+    }
+  | {
+      kind: "invited";
+      key: string;
+      name: string;
+      invite: Invite;
+      statusLabel: string;
+    };
+
+/** 邀请还"活着"：未作废且未使用（两种链接都是一次性）。 */
+function inviteLive(invite: Pick<Invite, "revoked_at" | "used_count">): boolean {
+  return invite.revoked_at === null && invite.used_count === 0;
+}
+
+/**
+ * 统一生命周期表的行：成员在前（保持后端顺序），待注册的邀请在后。
+ * 纯函数，不碰 origin/链接——一次性链接只在生成那一下摆，表里不再常驻。
+ */
+export function buildPeopleRows(members: Member[], invites: Invite[]): PeopleRow[] {
+  const rows: PeopleRow[] = [];
+  for (const member of members) {
+    const status = memberStatus(member);
+    rows.push({
+      kind: "member",
+      key: `m-${member.id}`,
+      name: member.name,
+      member,
+      isAdmin: member.role === "admin",
+      off: status.off,
+      // 统一表口径：活跃/已停用（memberStatus 的「正常」措辞留给别处用）。
+      statusLabel: status.off ? status.label : "活跃",
+      resetPending: invites.some(
+        (inv) => inv.purpose === "reset" && inv.user_id === member.id && inviteLive(inv),
+      ),
+    });
+  }
+  for (const invite of invites) {
+    if (invite.purpose !== "register" || !inviteLive(invite)) continue;
+    rows.push({
+      kind: "invited",
+      key: `i-${invite.id}`,
+      name: invite.name || "（没有名字）",
+      invite,
+      statusLabel: "已邀请",
+    });
+  }
+  return rows;
+}

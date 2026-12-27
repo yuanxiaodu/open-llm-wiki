@@ -75,64 +75,6 @@
         "title": "Body_rename_api_members__user_id__rename_post",
         "type": "object"
       },
-      "CreateBody": {
-        "description": "POST /api/wiki 的入参：path 由服务端按 title + page_type 发，不收。",
-        "properties": {
-          "body_md": {
-            "title": "Body Md",
-            "type": "string"
-          },
-          "confidence": {
-            "default": "",
-            "title": "Confidence",
-            "type": "string"
-          },
-          "contested": {
-            "default": false,
-            "title": "Contested",
-            "type": "boolean"
-          },
-          "contradictions": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Contradictions",
-            "type": "array"
-          },
-          "page_type": {
-            "title": "Page Type",
-            "type": "string"
-          },
-          "sources": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Sources",
-            "type": "array"
-          },
-          "tags": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Tags",
-            "type": "array"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "title",
-          "page_type",
-          "body_md"
-        ],
-        "title": "CreateBody",
-        "type": "object"
-      },
       "EditBody": {
         "description": "POST /api/wiki/{path}/edit 的入参：title/type 不动，所以不收。\n\ntags/sources 省略（None）时保留这一页现行的值；\nconfidence/contested/contradictions 沿用现行值（这条路由是开发机/测试用的人改口）。",
         "properties": {
@@ -367,6 +309,86 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "app__routers__api__tokens__CreateBody": {
+        "properties": {
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "title": "CreateBody",
+        "type": "object"
+      },
+      "app__routers__api__wiki__CreateBody": {
+        "description": "POST /api/wiki 的入参：path 由服务端按 title + page_type 发，不收。",
+        "properties": {
+          "body_md": {
+            "title": "Body Md",
+            "type": "string"
+          },
+          "confidence": {
+            "default": "",
+            "title": "Confidence",
+            "type": "string"
+          },
+          "contested": {
+            "default": false,
+            "title": "Contested",
+            "type": "boolean"
+          },
+          "contradictions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Contradictions",
+            "type": "array"
+          },
+          "page_type": {
+            "title": "Page Type",
+            "type": "string"
+          },
+          "sources": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "tags": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "page_type",
+          "body_md"
+        ],
+        "title": "CreateBody",
         "type": "object"
       }
     }
@@ -1595,6 +1617,95 @@
         "summary": "Get Site"
       }
     },
+    "/api/tokens": {
+      "get": {
+        "description": "管理员看全部；成员只看自己的。不含原文/哈希。",
+        "operationId": "list_tokens_api_tokens_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Tokens"
+      },
+      "post": {
+        "description": "签一张令牌。成员只能给自己签；管理员可传 user_id 给他人签。",
+        "operationId": "create_token_api_tokens_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__routers__api__tokens__CreateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Token"
+      }
+    },
+    "/api/tokens/{token_id}": {
+      "delete": {
+        "operationId": "revoke_token_api_tokens__token_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "title": "Token Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Token"
+      }
+    },
     "/api/uploads": {
       "get": {
         "description": "材料列表（新到旧，最多 100）：给智能体/内部任务挑要摄入的材料。\n\n每项：id / orig_filename / parse_status / source_kind / source_url / chars / created_at。\nchars 是解析正文的字符数（读不到给 0）；source_kind 是 'file' 或 'web'（0007）。\n只给元数据，**不给原件下载地址**（2026-10-30 裁定）。",
@@ -1612,7 +1723,7 @@
         "summary": "List Uploads"
       },
       "post": {
-        "description": "**暂存**一份附件：只落盘+插行（parse_status='none'），不解析、不建消息、不起轮。\n\n返回 {upload_id, orig_filename, size, mime, parse_status:\"none\"}；前端拿 upload_id\n显示胶囊，点发送时把它放进 POST /api/chat/{sid}/messages 的 upload_ids。\n\n2026-10-30：只有「可建设 wiki」的成员能摄入材料；只有使用权限的成员在第一步就被\nRequiredWikiBuilder 挡成 403，不会先落盘再等发送时才拒。",
+        "description": "**暂存**一份附件：只落盘+插行（parse_status='none'），不解析、不建消息、不起轮。\n\n返回 {upload_id, orig_filename, size, mime, parse_status:\"none\"}；前端拿 upload_id\n显示胶囊，点发送时把它放进 POST /api/chat/{sid}/messages 的 upload_ids。\n\n2026-10-30：只有「可建设 wiki」的成员能摄入材料；只有使用权限的成员在第一步就被\nRequiredWikiBuilder 挡成 403，不会先落盘再等发送时才拒。\n\n2026-12-26（B 方案）：也接受 `Authorization: Bearer pmw_…`（MCP 客户端上传本地\n文件，与网页同一条解析管线）。令牌调用没有\"点发送\"这一步，**上传即解析**：\n响应里 parse_status 已是 done/failed/none，客户端拿 upload_id 直接走 MCP\ningest_document / wiki_task。",
         "operationId": "create_upload_api_uploads_post",
         "requestBody": {
           "content": {
@@ -1708,7 +1819,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateBody"
+                "$ref": "#/components/schemas/app__routers__api__wiki__CreateBody"
               }
             }
           },
@@ -1840,23 +1951,6 @@
           }
         },
         "summary": "Source Text"
-      }
-    },
-    "/api/wiki/sync": {
-      "post": {
-        "description": "管理员手动同步：从远端 pull 最新 wiki，并重建 index/FTS。\n\n页面读取本身不会触发 Git 网络操作；服务器只在智能体回合开始/结束时自动 pull。\n这个入口供管理员在本地 push 后立即把页面拉到服务器。",
-        "operationId": "sync_wiki_api_wiki_sync_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Sync Wiki"
       }
     },
     "/api/wiki/{path}": {

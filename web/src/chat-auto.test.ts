@@ -104,10 +104,11 @@ describe("删除摄入模块：导航/路由/页面引用清干净", () => {
     expect(APP).not.toContain("IngestPage");
   });
 
-  it("侧栏核心模块是 对话/wiki/日志（+ 管理员管理）；插件由 /api/site 追加", () => {
+  it("侧栏核心模块是 对话/wiki/日志（+ 管理员管理）；MCP 接入收进管理模块；插件由 /api/site 追加", () => {
     for (const label of ["对话", "wiki", "日志", "管理"]) {
       expect(APPSHELL).toContain(`label: "${label}"`);
     }
+    expect(APPSHELL).not.toContain('label: "MCP 接入"');
     expect((APPSHELL.match(/key: "/g) ?? []).length).toBe(4);
   });
 });

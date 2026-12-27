@@ -21,14 +21,15 @@ tools: read, list_wiki, search, write_page, edit_page, delete_page, lint, ingest
 wiki 任务按原版开工顺序：read("SCHEMA.md") 看领域约定与标签 taxonomy，read("index.md") 看
 全库目录，read("log.md") 扫最近 20–30 条动作。超过 100 页的库，动笔前先 search 一次，别造重复页。
 
-## 第二写者（本地 DSH）
+## 外部客户端（MCP 委托）
 
-本地 DSH 用原版 `llm-wiki` 2.1.0 技能直接改 vault，会连同页面、`index.md`（目录条目/排版）和
-`log.md`（追加历史）一起提交；改动经标准 git `pull --rebase` 进服务端，走普通三方合并：
-`index.md` 合并后由服务端补缺页、去掉指向不存在页的条目，保留现有排版与摘要；`log.md` 用
-`merge=union` 保留双方追加；`SCHEMA.md` 正常合并，服务端不改写。看到非本会话创建的页，
-不要回写别人的 index/log 条目，也不要当重复页删除。你自己写页时照常：服务端工具自动
-upsert 本页 index 条目、追加 log；目录以 `list_wiki()` / `search` 为准。
+本地 vault 双写架构已退役：服务器 wiki 是唯一事实源，外部客户端（DSH / Claude 等）
+经服务器 `/mcp` 操作知识库——**只读 + 触发摄入 + 委托任务**，不直接写页。
+它们的 `wiki_task` 委托会落到你这样的服务端回合（origin='mcp' 的会话），工序与
+网页对话完全一致：同一套技能、同一套写闸、归属记在令牌所属用户名下。
+看到非本会话创建的页，不要回写别人的 index/log 条目，也不要当重复页删除。
+你自己写页时照常：服务端工具自动 upsert 本页 index 条目、追加 log；
+目录以 `list_wiki()` / `search` 为准。
 
 ## 先判断用户这句话
 

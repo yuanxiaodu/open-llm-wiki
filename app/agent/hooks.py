@@ -61,6 +61,23 @@ EVENT_SYSTEM = "system"
 SUMMARY_MAX = 200    # 一行事件里 summary 的截断长度（计划口径：前 200 字）
 ARGS_MAX = 200       # tool-call 里 args 的截断长度（裁定 R-S2-12），与 summary 同口径
 
+
+def _result_text(result: object) -> str:
+    """工具返回值 → 文本。MCP 工具（B 方案回环）经 SDK 转换后交进来的是
+    `{"type":"text","text":…}`（单段）或其列表（多段）；直调的 function tool 仍是 str。
+    不解包的话 str(dict) 会把 FAIL_PREFIX 判据与 outcome 正则全部打瞎。
+    """
+    if isinstance(result, str):
+        return result
+    if isinstance(result, dict):
+        if result.get("type") == "text":
+            return str(result.get("text") or "")
+        return str(result or "")
+    if isinstance(result, list):
+        parts = [_result_text(item) for item in result]
+        return "\n".join(p for p in parts if p)
+    return str(result or "")
+
 # ok 的判据：Task 2 定死的返回串约定——写路径失败一律以 tools.FAIL_TEXT 开头，成功以
 # "已生效："开头，读路径失败是"读不到："。这里只认写路径那一段（裁定的口径）：读不到
 # 不是这一轮写砸了，SSE 上仍按成功的一次工具调用显示。
@@ -163,7 +180,7 @@ class WikiHooks(RunHooks):
     ) -> None:
         # result 的类型标的是 object：结构化输出的工具可以返别的形状。我们五个一律返
         # str，这一手只为"哪天换了工具也不至于把整轮跑炸在 hooks 里"。
-        text = result if isinstance(result, str) else str(result or "")
+        text = _result_text(result)
         payload: dict[str, Any] = {}
         call_id = self._call_id(context)
         if call_id:

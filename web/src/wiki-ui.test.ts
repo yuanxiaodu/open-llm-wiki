@@ -67,6 +67,7 @@ describe("路由（App.tsx）：/ 即对话，旧地址与 catch-all 都回 /", 
     expect(APP).toContain('path="log"');
     expect(APP).not.toContain('path="search"');
     expect(APP).toContain('path="members"');
+    expect(APP).toContain('path="mcp"');
     expect(APP).toMatch(/<Route path="versions" element=\{<VersionsPage \/>\} \/>/);
     expect(APP).toMatch(/<Route path="\*" element=\{<WikiPage \/>\} \/>/);
   });
@@ -99,9 +100,10 @@ describe("路由（App.tsx）：/ 即对话，旧地址与 catch-all 都回 /", 
 });
 
 describe("全站侧栏（AppShell）：核心四项、管理员项、插件项、aria-current", () => {
-  it("核心四项：对话(/)、wiki、日志与管理（日志/管理仅 admin）；插件由 /api/site 追加", () => {
+  it("核心四项：对话(/)、wiki、日志与管理（日志/管理仅 admin）；MCP 接入在管理模块内；插件由 /api/site 追加", () => {
     expect(APPSHELL).toContain('to: "/"');
     expect(APPSHELL).toContain('to: "/wiki"');
+    expect(APPSHELL).not.toContain('to: "/mcp"');
     expect(APPSHELL).toContain('to: "/log"');
     expect(APPSHELL).toContain('to: "/members"');
     expect(APPSHELL).not.toContain('to: "/demo"');
@@ -115,6 +117,7 @@ describe("全站侧栏（AppShell）：核心四项、管理员项、插件项�
     expect(APPSHELL).toContain('me?.role === "admin"');
     expect(APPSHELL).toContain('label: "日志"');
     expect(APPSHELL).toContain('label: "管理"');
+    expect(APPSHELL).not.toContain('label: "MCP 接入"');
   });
 
   it("aria-current 按当前路由；/wiki/versions 也算 wiki", () => {
@@ -331,12 +334,35 @@ describe("管理与设置页（/members，仅管理员）", () => {
     expect(MEMBERS_PAGE).toContain("可建设 wiki");
   });
 
-  it("邀请只保留一张表：数据来自 /api/members，不再调 reset-invites", () => {
+  it("三个 Tab：人员（默认）/ MCP 接入 / 站点设置，受控 Tabs 组件", () => {
+    expect(MEMBERS_PAGE).toContain('import { Tabs } from "../components/Tabs.tsx";');
+    expect(MEMBERS_PAGE).toContain('<Tabs');
+    expect(MEMBERS_PAGE).toContain('idBase="admin"');
+    expect(MEMBERS_PAGE).toContain('{ key: "people", label: "人员" }');
+    expect(MEMBERS_PAGE).toContain('{ key: "mcp", label: "MCP 接入", panelId: "mcp" }');
+    expect(MEMBERS_PAGE).toContain('{ key: "settings", label: "站点设置" }');
+    // 默认人员；#mcp 深链激活 MCP
+    expect(MEMBERS_PAGE).toContain('useState<AdminTab>(() => (hash === "#mcp" ? "mcp" : "people"))');
+    expect(MEMBERS_PAGE).toContain('if (hash === "#mcp") setTab("mcp");');
+    expect(MEMBERS_PAGE).not.toContain("scrollIntoView");
+  });
+
+  it("统一生命周期表：buildPeopleRows 合并成员与邀请，独立邀请表整块删除", () => {
+    expect(MEMBERS_PAGE).toContain("buildPeopleRows(data.users, data.invites)");
+    expect(MEMBERS_PAGE).not.toContain("InviteTable");
+    expect(MEMBERS_PAGE).not.toContain("InviteRow");
+    expect(MEMBERS_PAGE).not.toContain('aria-labelledby="invites-title"');
     expect(MEMBERS_PAGE).not.toContain("reset-invites");
-    expect(MEMBERS_PAGE).toContain("invitePurposeLabel");
-    expect(MEMBERS_PAGE).toContain("用途");
-    expect(MEMBERS_PAGE).toContain("首次点开");
-    expect(MEMBERS_PAGE).toContain("inviteState");
+    // 列：姓名 | 状态 | 建设权限 | 操作
+    expect(MEMBERS_PAGE).toContain('<th scope="col">姓名</th>');
+    expect(MEMBERS_PAGE).toContain('<th scope="col">状态</th>');
+    expect(MEMBERS_PAGE).toContain('<th scope="col">建设权限</th>');
+    expect(MEMBERS_PAGE).toContain('<th scope="col">操作</th>');
+    // 已邀请行（操作=作废）与 reset 徽标；添加成员表单保留
+    expect(MEMBERS_PAGE).toContain("已邀请");
+    expect(MEMBERS_PAGE).toContain("重置链接待用");
+    expect(MEMBERS_PAGE).toContain("添加成员");
+    expect(MEMBERS_PAGE).toContain('aria-labelledby="people-title"');
   });
 
   it("改名/新建邀请用 FormData；停用/重置/作废是 POST", () => {
@@ -355,6 +381,15 @@ describe("管理与设置页（/members，仅管理员）", () => {
     expect(COPY_BUTTON).toContain("copyText");
     expect(MODAL).toContain("useFocusTrap");
     expect(MODAL).toContain('role="dialog"');
+  });
+
+  it("MCP 接入 Tab：渲染 McpPanel，tabpanel 容器保留 id=mcp（/mcp 重定向落点）", () => {
+    expect(MEMBERS_PAGE).toContain("<McpPanel />");
+    expect(MEMBERS_PAGE).toContain('panelId: "mcp"');
+    expect(MEMBERS_PAGE).toContain('{tab === "mcp" && <McpPanel />}');
+    // 站点设置块原样搬进 settings Tab
+    expect(MEMBERS_PAGE).toContain('{tab === "settings" && (');
+    expect(MEMBERS_PAGE).toContain('aria-labelledby="settings-title"');
   });
 });
 
@@ -410,5 +445,13 @@ describe("知识库动作入口", () => {
     expect(WIKI_INDEX).not.toContain("让智能体整理");
     expect(WIKI_INDEX).not.toContain("WikiHealth");
     expect(WIKI_INDEX).toContain('to="/chat"');
+  });
+
+  it("同步按钮随 POST /api/wiki/sync 退场（B 方案：wiki 只留在服务器）", () => {
+    expect(WIKI_INDEX).not.toContain("/api/wiki/sync");
+    expect(WIKI_INDEX).not.toContain("WikiSyncReport");
+    expect(WIKI_INDEX).not.toContain("同步 wiki");
+    expect(WIKI_INDEX).not.toContain("syncBar");
+    expect(WIKI_INDEX).not.toContain("canSync");
   });
 });

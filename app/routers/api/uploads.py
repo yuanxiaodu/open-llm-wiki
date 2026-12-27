@@ -15,12 +15,13 @@ S11 起是两段式：`POST /api/uploads` 只**暂存**（落盘 + 插行，不�
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 
 from ...config import settings
-from ...deps import Conn, RequiredUser, RequiredWikiBuilder
+from ...deps import Conn, RequiredUser, RequiredWikiBuilderBearer
 from ...services import uploads as uploads_service
 
 router = APIRouter()
@@ -71,9 +72,9 @@ def list_uploads(conn: sqlite3.Connection = Conn, user=RequiredUser):
 
 
 @router.post("/api/uploads")
-def create_upload(
+async def create_upload(
     conn: sqlite3.Connection = Conn,
-    user=RequiredWikiBuilder,
+    user=RequiredWikiBuilderBearer,
     file: UploadFile = File(...),
 ):
     """**暂存**一份附件：只落盘+插行（parse_status='none'），不解析、不建消息、不起轮。
@@ -83,11 +84,27 @@ def create_upload(
 
     2026-10-30：只有「可建设 wiki」的成员能摄入材料；只有使用权限的成员在第一步就被
     RequiredWikiBuilder 挡成 403，不会先落盘再等发送时才拒。
+
+    2026-12-26（B 方案）：也接受 `Authorization: Bearer pmw_…`（MCP 客户端上传本地
+    文件，与网页同一条解析管线）。令牌调用没有"点发送"这一步，**上传即解析**：
+    响应里 parse_status 已是 done/failed/none，客户端拿 upload_id 直接走 MCP
+    ingest_document / wiki_task。
     """
     try:
-        return uploads_service.stage_upload(conn, user["id"], file)
+        staged = uploads_service.stage_upload(conn, user["id"], file)
     except uploads_service.FileTooLargeError:
         raise HTTPException(413, "文件超过 50 MB")
+    if "token_id" in user.keys():      # 令牌调用（api_tokens.verify 多带的键）
+        fin = await asyncio.to_thread(
+            uploads_service.finalize_upload, conn, staged["upload_id"],
+        )
+        conn.commit()
+        staged.update({
+            "parse_status": fin.get("parse_status"),
+            "chars": fin.get("chars", 0),
+            "parse_report": fin.get("parse_report"),
+        })
+    return staged
 
 
 @router.delete("/api/uploads/{upload_id}")

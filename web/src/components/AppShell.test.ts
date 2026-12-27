@@ -22,7 +22,7 @@ describe("AppShell：全站唯一外壳", () => {
     }
   });
 
-  it("侧栏：品牌 + 四项模块导航（日志/管理仅 admin）+ 上下文插槽 + 身份/退出", () => {
+  it("侧栏：品牌 + 基础四模块导航（日志/管理仅 admin）+ 上下文插槽 + 身份/退出", () => {
     expect(APPSHELL).toContain("export function AppShell");
     expect(APPSHELL).toContain("sidebar?: ReactNode");
     expect(APPSHELL).toContain('className="brand shell-brand"');
@@ -32,6 +32,10 @@ describe("AppShell：全站唯一外壳", () => {
     expect(APPSHELL).not.toContain('label: "文档"');
     expect(APPSHELL).toContain('label: "日志"');
     expect(APPSHELL).toContain('label: "管理"');
+    // MCP 接入收进管理模块（/members#mcp）：核心导航不再有独立入口
+    expect(APPSHELL).not.toContain('label: "MCP 接入"');
+    expect(APPSHELL).not.toContain('to: "/mcp"');
+    expect(APPSHELL).toContain("基础四模块");
     expect(APPSHELL).toContain("!item.admin || admin");
     expect(APPSHELL).toContain('className="shell-context"');
     expect(APPSHELL).toContain('className="shell-foot"');

@@ -51,11 +51,16 @@ class Settings:
     # 只能看不能写；写只走智能体的工具（它们直接调 store，不经 HTTP）。测试与
     # 开发机把它设成 0 才能用 API 造数据。
     wiki_readonly: bool
-    # 服务端自动 git 同步（2026-11-13）：每个回合开始 pull、结束 push；没有 remote
-    # 的测试/单机 vault 自动跳过。默认开，`WIKI_AUTO_SYNC=0` 可关。
+    # 服务端 git 备份推送（2026-12-26 起语义收窄）：只保留回合结束 push 作异地备份，
+    # 不再 pull（本地 vault 双写架构已退役，服务器 wiki 是唯一事实源）。
+    # 没有 remote 的测试/单机 vault 自动跳过；`WIKI_AUTO_SYNC=0` 可整体关闭。
     wiki_auto_sync: bool
     wiki_git_remote: str
     wiki_git_branch: str
+    # MCP 回环地址（B 方案）：服务端 agent 经 MCPServerStreamableHttp 调本机 /mcp。
+    # 默认按部署 PORT 推（uvicorn 由部署单元拉起，应用自己不知道端口，只能读 env）。
+    # 测试注入 ASGI transport 工厂，不走真 socket（见 app/agent/mcp_client.py）。
+    mcp_internal_url: str
     # 可观测性（S12 最小集）：全部可选，默认不联网。
     # sentry_dsn 为空 = 完全关闭 Sentry（进程不发任何网络请求）；有值时由
     # app/observability.init_sentry 初始化一次，DSN 不落日志。
@@ -148,6 +153,10 @@ settings = Settings(
     not in ("0", "false", "no", "off"),
     wiki_git_remote=(os.environ.get("WIKI_REMOTE", "origin").strip() or "origin"),
     wiki_git_branch=(os.environ.get("WIKI_BRANCH", "main").strip() or "main"),
+    mcp_internal_url=(
+        os.environ.get("WIKI_MCP_INTERNAL_URL", "").strip()
+        or f"http://127.0.0.1:{os.environ.get('PORT', '8000').strip() or '8000'}/mcp"
+    ),
     # 可观测性（S12）：默认全关/本地可读。
     sentry_dsn=os.environ.get("SENTRY_DSN", "").strip(),
     environment=(os.environ.get("ENVIRONMENT", "production").strip() or "production"),

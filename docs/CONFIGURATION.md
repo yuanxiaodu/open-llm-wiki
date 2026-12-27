@@ -18,7 +18,7 @@
 | `plugins.enabled` | 启用的插件 id 列表，默认空 |
 | `[plugins.<id>]` | 传给插件 `configure()` 的表 |
 
-`SCHEMA.md`、`index.md`、`log.md` 属于 wiki 仓库，跟页面一起跟踪、同步；`app.toml` 不生成、不覆盖它们。`SCHEMA.md` 缺失时，应用只补一份默认骨架。
+`SCHEMA.md`、`index.md`、`log.md` 属于 wiki 仓库，跟页面一起跟踪（git 历史/备份）；`app.toml` 不生成、不覆盖它们。`SCHEMA.md` 缺失时，应用只补一份默认骨架。
 
 多部署可以选择不同文件：
 
@@ -43,16 +43,22 @@ WIKI_CONFIG=app.pmwiki.toml     # PM_wiki 部署
 | `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL` | OpenAI 兼容端点 |
 | `LLM_THINKING` | DeepSeek thinking 开关，默认 disabled |
 | `WIKI_READONLY` | 1（默认）浏览器只读；0 允许 `/api/wiki` 写路由 |
+| `WIKI_AUTO_SYNC` | 1（默认）回合结束备份 push：把 wiki 提交推到 remote 作异地备份镜像；**不再 pull**（服务器 wiki 是唯一事实源）。0 关闭；无 remote 自动跳过 |
+| `WIKI_REMOTE` / `WIKI_BRANCH` | 备份 push 的 remote/分支，默认 `origin` / `main` |
+| `WIKI_MCP_INTERNAL_URL` | 服务端 agent 的 MCP 回环地址；默认 `http://127.0.0.1:${PORT:-8000}/mcp`，应用监听别处时显式设置（见 [MCP.md](MCP.md)） |
 | `SENTRY_DSN` / `ENVIRONMENT` / `LOG_LEVEL` / `RELEASE` | 可观测性，可选 |
 
 `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` / `TEXT_MODEL` 仍可作为旧名别名。
 
-### 部署/同步脚本读取（应用不读）
+### 部署/脚本读取（应用不读）
 
-`WIKI_SERVER_*`、`WIKI_SSH_*`、`WIKI_LOCAL_VAULT`、`WIKI_OBSIDIAN_VAULT`、`WIKI_SYNC_BRANCH` 等只给 `deploy/` 或 fork 里的同步脚本用。注意：
+`WIKI_SERVER_*`、`WIKI_SSH_*`、`WIKI_OBSIDIAN_VAULT` 等只给 `deploy/` 或 fork 里的
+部署/导入脚本用（`WIKI_OBSIDIAN_VAULT` 是 fork 导入脚本的本地 Obsidian 根目录，
+例如书稿导入——书稿不是 wiki）。注意：
 
-- `WIKI_DIR` 是应用直接读写的 vault。
-- `WIKI_LOCAL_VAULT` 是本地 Obsidian clone，只给同步脚本用；两者可以相同，但多机部署通常分开。
+- `WIKI_DIR` 是应用直接读写的 vault（唯一事实源）。
+- 本地 vault 双写同步已退役：`WIKI_LOCAL_VAULT` / `WIKI_SYNC_BRANCH` 等变量与
+  `scripts/sync-local.sh` 已删除；本地 Obsidian 只作只读镜像（见 [OBSIDIAN.md](OBSIDIAN.md)）。
 
 ## 文件位置
 

@@ -42,6 +42,39 @@ def current_user(request: Request, conn: sqlite3.Connection = Conn):
 CurrentUser = Depends(current_user)
 
 
+def current_user_bearer(request: Request, conn: sqlite3.Connection = Conn):
+    """会话优先，Bearer API token 兜底（B 方案：MCP 客户端经 REST 上传本地文件）。
+
+    令牌身份 = 所属用户（api_tokens.verify 连带用户行返回，多带 token_id/token_name
+    两个键——路由据此区分"令牌调用"，做上传即解析）。判据不另开一套：
+    can_build_wiki / 可见性与网页登录完全一致。
+    """
+    user = auth.current_user(request, conn)
+    if user is not None:
+        return user
+    header = request.headers.get("authorization") or ""
+    if header.lower().startswith("bearer "):
+        from .services import api_tokens
+
+        return api_tokens.verify(conn, header[7:].strip())
+    return None
+
+
+def require_user_bearer(user=Depends(current_user_bearer)):
+    if user is None:
+        raise NeedsLogin()
+    return user
+
+
+def require_wiki_builder_bearer(user=Depends(require_user_bearer)):
+    if not access.can_build_wiki(user):
+        raise NeedsWikiBuilder()
+    return user
+
+
+RequiredWikiBuilderBearer = Depends(require_wiki_builder_bearer)
+
+
 def require_user(user=CurrentUser):
     if user is None:
         raise NeedsLogin()

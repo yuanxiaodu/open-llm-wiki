@@ -11,7 +11,8 @@ import { useFocusTrap } from "../focus.ts";
 //
 // 结构：
 //   品牌（link /）
-//   模块导航 对话 / wiki / 日志（admin） / 管理（admin）——aria-current 按路由
+//   模块导航 基础四模块 对话 / wiki / 日志（admin） / 管理（admin）——aria-current 按路由；
+//   MCP 接入在管理模块内（/members#mcp），其余模块走插件
 //   sidebar 插槽：chat 的会话列表、wiki 的搜索+树；日志/管理可空
 //   底部身份 + 退出
 //
@@ -56,6 +57,7 @@ export interface ShellNavItem {
   match: (pathname: string) => boolean;
 }
 
+// 基础四模块：对话/wiki/日志/管理；MCP 接入在管理模块内；其余模块走插件。
 const CORE_HEAD: ShellNavItem[] = [
   {
     key: "chat", to: "/", label: "对话", short: "对",
@@ -67,7 +69,7 @@ const CORE_HEAD: ShellNavItem[] = [
 const CORE_TAIL: ShellNavItem[] = [
   // 日志只有管理员可见：普通成员连入口都不摆；直达 /log 由页面按 403 拦。
   { key: "log", to: "/log", label: "日志", short: "日", admin: true, match: (p) => p.startsWith("/log") },
-  // 管理（原「成员」）：站点设置 + 成员 + 邀请，同样只给管理员。
+  // 管理（原「成员」）：站点设置 + 成员 + 邀请 + MCP 接入，同样只给管理员。
   { key: "members", to: "/members", label: "管理", short: "管", admin: true, match: (p) => p.startsWith("/members") },
 ];
 

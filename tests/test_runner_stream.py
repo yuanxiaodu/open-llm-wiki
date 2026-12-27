@@ -42,6 +42,7 @@ from openai import AsyncOpenAI
 from app.agent import runner
 from app.agent.context import AgentContext
 from app.agent.prompt import BASE_STYLE
+from app.agent import tools as wiki_tools
 from app.agent.tools import WIKI_TOOLS
 from app.config import settings
 from app.db import SEAL_MARK, connect, seal_orphan_agent_messages
@@ -583,15 +584,15 @@ def test_a_second_connection_sees_the_content_grow_mid_run(fresh_db, monkeypatch
     sid = fresh_db["session_id"]
     entered = threading.Event()
     release = threading.Event()
-    tool = next(t for t in WIKI_TOOLS if t.name == "list_wiki")
-    original = tool.on_invoke_tool
+    # B 方案：工具经 MCP 回环跑， blocking 打在共享实现上（MCP 工具与直调工具同一份）。
+    original = wiki_tools._list_wiki
 
-    async def blocking(ctx, input_str):
+    def blocking(conn, offset=0, limit=wiki_tools.LIST_MAX):
         entered.set()
-        await asyncio.get_running_loop().run_in_executor(None, release.wait, 20)
-        return await original(ctx, input_str)
+        release.wait(20)
+        return original(conn, offset, limit)
 
-    monkeypatch.setattr(tool, "on_invoke_tool", blocking)
+    monkeypatch.setattr(wiki_tools, "_list_wiki", blocking)
 
     async def pause():
         """卡在流中间：等工具体进去，再等到测试那头读完为止。"""
@@ -659,17 +660,16 @@ def test_a_second_connection_sees_the_content_grow_while_a_tool_runs(fresh_db, m
     把并发压到 1（裁定 R-S2-13），所以这里同时也是"串行执行下写不互踩"的一次实跑。
     """
     sid = fresh_db["session_id"]
-    tool = next(t for t in WIKI_TOOLS if t.name == "list_wiki")
-    original = tool.on_invoke_tool
     release = threading.Event()
     entered = threading.Event()
+    original = wiki_tools._list_wiki
 
-    async def blocking(ctx, input_str):
+    def blocking(conn, offset=0, limit=wiki_tools.LIST_MAX):
         entered.set()
-        await asyncio.get_running_loop().run_in_executor(None, release.wait, 20)
-        return await original(ctx, input_str)
+        release.wait(20)
+        return original(conn, offset, limit)
 
-    monkeypatch.setattr(tool, "on_invoke_tool", blocking)
+    monkeypatch.setattr(wiki_tools, "_list_wiki", blocking)
 
     async def scenario():
         writer = connect()
@@ -704,24 +704,23 @@ def test_tools_run_one_at_a_time_so_the_shared_connection_is_not_written_from_tw
     一类），而且踩出来的现象随线程调度漂。max_function_tool_concurrency=1 就是消这个。
     """
     sid = fresh_db["session_id"]
-    tool = next(t for t in WIKI_TOOLS if t.name == "list_wiki")
-    original = tool.on_invoke_tool
     state = {"live": 0, "max_live": 0, "calls": 0}
     lock = threading.Lock()
+    original = wiki_tools._list_wiki
 
-    async def watched(ctx, input_str):
+    def watched(conn, offset=0, limit=wiki_tools.LIST_MAX):
         with lock:
             state["live"] += 1
             state["calls"] += 1
             state["max_live"] = max(state["max_live"], state["live"])
         try:
-            await asyncio.sleep(0.05)          # 拉开窗口：并发跑的话两个必然重叠
-            return await original(ctx, input_str)
+            time.sleep(0.05)          # 拉开窗口：并发跑的话两个必然重叠
+            return original(conn, offset, limit)
         finally:
             with lock:
                 state["live"] -= 1
 
-    monkeypatch.setattr(tool, "on_invoke_tool", watched)
+    monkeypatch.setattr(wiki_tools, "_list_wiki", watched)
     mock_openai.reset(parallel_calls=2)
 
     writer = connect()

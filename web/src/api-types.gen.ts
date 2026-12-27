@@ -329,6 +329,22 @@ export interface paths {
      */
     get: operations["get_site_api_site_get"];
   };
+  "/api/tokens": {
+    /**
+     * List Tokens
+     * @description 管理员看全部；成员只看自己的。不含原文/哈希。
+     */
+    get: operations["list_tokens_api_tokens_get"];
+    /**
+     * Create Token
+     * @description 签一张令牌。成员只能给自己签；管理员可传 user_id 给他人签。
+     */
+    post: operations["create_token_api_tokens_post"];
+  };
+  "/api/tokens/{token_id}": {
+    /** Revoke Token */
+    delete: operations["revoke_token_api_tokens__token_id__delete"];
+  };
   "/api/uploads": {
     /**
      * List Uploads
@@ -348,6 +364,11 @@ export interface paths {
      *
      * 2026-10-30：只有「可建设 wiki」的成员能摄入材料；只有使用权限的成员在第一步就被
      * RequiredWikiBuilder 挡成 403，不会先落盘再等发送时才拒。
+     *
+     * 2026-12-26（B 方案）：也接受 `Authorization: Bearer pmw_…`（MCP 客户端上传本地
+     * 文件，与网页同一条解析管线）。令牌调用没有"点发送"这一步，**上传即解析**：
+     * 响应里 parse_status 已是 done/failed/none，客户端拿 upload_id 直接走 MCP
+     * ingest_document / wiki_task。
      */
     post: operations["create_upload_api_uploads_post"];
   };
@@ -407,16 +428,6 @@ export interface paths {
   "/api/wiki/source": {
     /** Source Text */
     get: operations["source_text_api_wiki_source_get"];
-  };
-  "/api/wiki/sync": {
-    /**
-     * Sync Wiki
-     * @description 管理员手动同步：从远端 pull 最新 wiki，并重建 index/FTS。
-     *
-     * 页面读取本身不会触发 Git 网络操作；服务器只在智能体回合开始/结束时自动 pull。
-     * 这个入口供管理员在本地 push 后立即把页面拉到服务器。
-     */
-    post: operations["sync_wiki_api_wiki_sync_post"];
   };
   "/api/wiki/{path}": {
     /**
@@ -518,43 +529,6 @@ export interface components {
        * @default
        */
       name?: string;
-    };
-    /**
-     * CreateBody
-     * @description POST /api/wiki 的入参：path 由服务端按 title + page_type 发，不收。
-     */
-    CreateBody: {
-      /** Body Md */
-      body_md: string;
-      /**
-       * Confidence
-       * @default
-       */
-      confidence?: string;
-      /**
-       * Contested
-       * @default false
-       */
-      contested?: boolean;
-      /**
-       * Contradictions
-       * @default []
-       */
-      contradictions?: string[];
-      /** Page Type */
-      page_type: string;
-      /**
-       * Sources
-       * @default []
-       */
-      sources?: string[];
-      /**
-       * Tags
-       * @default []
-       */
-      tags?: string[];
-      /** Title */
-      title: string;
     };
     /**
      * EditBody
@@ -671,6 +645,53 @@ export interface components {
       msg: string;
       /** Error Type */
       type: string;
+    };
+    /** CreateBody */
+    app__routers__api__tokens__CreateBody: {
+      /**
+       * Name
+       * @default
+       */
+      name?: string;
+      /** User Id */
+      user_id?: number | null;
+    };
+    /**
+     * CreateBody
+     * @description POST /api/wiki 的入参：path 由服务端按 title + page_type 发，不收。
+     */
+    app__routers__api__wiki__CreateBody: {
+      /** Body Md */
+      body_md: string;
+      /**
+       * Confidence
+       * @default
+       */
+      confidence?: string;
+      /**
+       * Contested
+       * @default false
+       */
+      contested?: boolean;
+      /**
+       * Contradictions
+       * @default []
+       */
+      contradictions?: string[];
+      /** Page Type */
+      page_type: string;
+      /**
+       * Sources
+       * @default []
+       */
+      sources?: string[];
+      /**
+       * Tags
+       * @default []
+       */
+      tags?: string[];
+      /** Title */
+      title: string;
     };
   };
   responses: never;
@@ -1591,6 +1612,67 @@ export interface operations {
     };
   };
   /**
+   * List Tokens
+   * @description 管理员看全部；成员只看自己的。不含原文/哈希。
+   */
+  list_tokens_api_tokens_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+    };
+  };
+  /**
+   * Create Token
+   * @description 签一张令牌。成员只能给自己签；管理员可传 user_id 给他人签。
+   */
+  create_token_api_tokens_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["app__routers__api__tokens__CreateBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /** Revoke Token */
+  revoke_token_api_tokens__token_id__delete: {
+    parameters: {
+      path: {
+        token_id: number;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
    * List Uploads
    * @description 材料列表（新到旧，最多 100）：给智能体/内部任务挑要摄入的材料。
    *
@@ -1617,6 +1699,11 @@ export interface operations {
    *
    * 2026-10-30：只有「可建设 wiki」的成员能摄入材料；只有使用权限的成员在第一步就被
    * RequiredWikiBuilder 挡成 403，不会先落盘再等发送时才拒。
+   *
+   * 2026-12-26（B 方案）：也接受 `Authorization: Bearer pmw_…`（MCP 客户端上传本地
+   * 文件，与网页同一条解析管线）。令牌调用没有"点发送"这一步，**上传即解析**：
+   * 响应里 parse_status 已是 done/failed/none，客户端拿 upload_id 直接走 MCP
+   * ingest_document / wiki_task。
    */
   create_upload_api_uploads_post: {
     requestBody: {
@@ -1688,7 +1775,7 @@ export interface operations {
   create_api_wiki_post: {
     requestBody: {
       content: {
-        "application/json": components["schemas"]["CreateBody"];
+        "application/json": components["schemas"]["app__routers__api__wiki__CreateBody"];
       };
     };
     responses: {
@@ -1783,23 +1870,6 @@ export interface operations {
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /**
-   * Sync Wiki
-   * @description 管理员手动同步：从远端 pull 最新 wiki，并重建 index/FTS。
-   *
-   * 页面读取本身不会触发 Git 网络操作；服务器只在智能体回合开始/结束时自动 pull。
-   * 这个入口供管理员在本地 push 后立即把页面拉到服务器。
-   */
-  sync_wiki_api_wiki_sync_post: {
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": unknown;
         };
       };
     };

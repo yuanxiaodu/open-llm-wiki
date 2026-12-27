@@ -22,6 +22,7 @@ os.environ.pop("ADMIN_PHONE", None)
 os.environ.pop("ADMIN_PASSWORD", None)
 
 import pytest  # noqa: E402
+from agents.mcp import MCPServer as _AgentMCPServer  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.db import connect, init_db, utcnow  # noqa: E402
@@ -32,8 +33,7 @@ from app.services import auth  # noqa: E402
 TABLES = (
     "ingest_candidates",
     "ingest_jobs",
-    "wiki_sync_runs",
-    "wiki_sync_state",
+    "api_tokens",
     "site_settings",
     "citation_checks",
     "fts_shared",
@@ -313,6 +313,98 @@ def _no_agent_run_by_default(monkeypatch):
     无关的 TypeError。
     """
     monkeypatch.setattr(chat_router, "_start_turn", lambda *args, **kwargs: None)
+
+
+# --- B 方案：runner 的 MCP 回环在测试里走进程内双替 ------------------------------
+
+
+class _InProcessWikiMCP(_AgentMCPServer):
+    """runner.make_server 的测试双替：同一份 MCP 工具注册表、同一套 token 鉴权、
+    同一种结果形状（CallToolResult → SDK 翻成 ToolOutput），只跳过 HTTP 传输层。
+
+    为什么需要它：runner 测试用 asyncio.run（每用例一个新循环），而真 MCP 的
+    session manager 活在 TestClient 的 portal 循环上——anyio 任务组跨循环会炸。
+    真 HTTP 路径（挂载/鉴权/stateless/工具面过滤）由 tests/test_mcp.py 在单循环里
+    经 ASGITransport 全链路验证；这里验的是 runner 经 MCP 工具跑轮的行为。
+    """
+
+    def __init__(self, token: str, allowed_tools=None, name: str = "wiki"):
+        super().__init__()
+        self._token = token
+        self._allowed = list(allowed_tools) if allowed_tools else None
+        self._name = name
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    async def connect(self) -> None:
+        pass
+
+    async def cleanup(self) -> None:
+        pass
+
+    async def list_tools(self, run_context=None, agent=None):
+        from app.mcp.server import wiki_mcp
+
+        reset = self._enter_auth()
+        try:
+            tools = await wiki_mcp.list_tools()
+        finally:
+            self._exit_auth(reset)
+        if self._allowed is not None:
+            tools = [t for t in tools if t.name in self._allowed]
+        return tools
+
+    def _enter_auth(self):
+        from mcp.server.auth.middleware.auth_context import (
+            AuthenticatedUser, auth_context_var,
+        )
+        from mcp.server.auth.provider import AccessToken
+
+        from app.mcp.auth import _turn_claims
+
+        claims = _turn_claims(self._token) or {
+            "kind": "turn", "uid": None, "name": "agent", "build": True,
+            "owner": None, "sid": None, "repair": None,
+        }
+        token = AccessToken(
+            token=self._token, client_id="test-turn", scopes=[],
+            subject=str(claims.get("uid")), claims=claims,
+        )
+        return auth_context_var.set(AuthenticatedUser(token))
+
+    @staticmethod
+    def _exit_auth(reset):
+        from mcp.server.auth.middleware.auth_context import auth_context_var
+
+        auth_context_var.reset(reset)
+
+    async def call_tool(self, tool_name, arguments, meta=None):
+        from app.mcp.server import wiki_mcp
+
+        reset = self._enter_auth()
+        try:
+            return await wiki_mcp.call_tool(tool_name, arguments or {})
+        finally:
+            self._exit_auth(reset)
+
+    async def list_prompts(self, run_context=None):
+        return []
+
+    async def get_prompt(self, name, arguments=None):
+        raise NotImplementedError("测试双替不提供 prompts")
+
+
+@pytest.fixture(autouse=True)
+def _mcp_inprocess(monkeypatch):
+    """把 runner 的回环 server 工厂换成进程内双替（真 HTTP 路径归 test_mcp.py）。"""
+    from app.agent import runner as runner_mod
+
+    def factory(token, *, allowed_tools=None, name="wiki"):
+        return _InProcessWikiMCP(token, allowed_tools, name)
+
+    monkeypatch.setattr(runner_mod, "make_server", factory)
 
 
 @pytest.fixture

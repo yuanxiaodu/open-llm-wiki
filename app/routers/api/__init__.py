@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from . import admin, auth, chat, ingest, members, search, site, uploads, wiki
+from . import admin, auth, chat, ingest, members, search, site, tokens, uploads, wiki
 from ...plugins import get_plugins
 
 router = APIRouter()
@@ -29,6 +29,8 @@ router.include_router(wiki.router)
 router.include_router(ingest.router)
 router.include_router(uploads.router)
 router.include_router(search.router)
+# MCP 接入令牌（B 方案）：成员自助 + 管理员全量。
+router.include_router(tokens.router)
 
 # 插件路由：在核心路由之后、SPA catch-all 之前挂上。
 # include_in_schema=False 是有意的：插件路由不属于核心 OpenAPI 契约，这样 fork

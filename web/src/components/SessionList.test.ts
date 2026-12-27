@@ -19,8 +19,13 @@
 // 390×844 与 1280×900 两种视口，抽屉/弹窗/流式三组焦点与 aria 断言）。S3 当时的输出记在
 // .superpowers/sdd/2026-10-23-s3-frontend-chat/task-6-report.md 的「fix round 1」。
 import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
 
 import { focusAfterModal, groupSessions, splitArchived } from "./SessionList.tsx";
+import { AppShell } from "./AppShell.tsx";
+import { SessionList } from "./SessionList.tsx";
 import { tabMove } from "../focus.ts";
 import type { SessionSummary } from "../types.ts";
 import LIST from "./SessionList.tsx?raw";
@@ -374,5 +379,57 @@ describe("归档折叠区（2026-10-30）", () => {
   it("归档确认文案说明可逆", () => {
     expect(LIST).toContain("归档后从列表收起、只读");
     expect(LIST).toContain("随时可以取消归档");
+  });
+});
+
+// B 方案（2026-12-26）：origin='mcp' 的会话是外部客户端经 /mcp 委托服务端 agent 的
+// 任务会话，列表里带一颗小徽标。渲染断言走 react-dom/server（site.test.ts 同一路数，
+// 不引 jsdom）：SessionList 要 AppShell 的 context，所以连同外壳一起静态渲染。
+describe("MCP 徽标：origin='mcp' 的会话才显示", () => {
+  function renderSidebar(sessions: SessionSummary[]): string {
+    return renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(
+          AppShell,
+          {
+            sidebar: createElement(SessionList, {
+              sessions,
+              currentId: null,
+              me: { id: 7, name: "我", role: "member" },
+              onNew: () => {},
+              onPick: () => {},
+              onRename: async () => {},
+              onArchive: async () => {},
+              onUnarchive: async () => {},
+              creating: false,
+            }),
+            children: null,
+          },
+        ),
+      ),
+    );
+  }
+
+  it("mcp 会话渲染出「MCP」徽标（pill mini，样式跟随现有胶囊）", () => {
+    const html = renderSidebar([{ ...s(1, 7, "我"), origin: "mcp" }]);
+    expect(html).toContain('class="pill mini mcp-tag"');
+    expect(html).toContain(">MCP</span>");
+    expect(html).toContain("外部客户端经 MCP 委托的会话");
+  });
+
+  it("web 会话与没有 origin 的旧数据都不显示徽标", () => {
+    expect(renderSidebar([{ ...s(1, 7, "我"), origin: "web" }])).not.toContain("mcp-tag");
+    expect(renderSidebar([s(1, 7, "我")])).not.toContain("mcp-tag");
+    expect(renderSidebar([])).not.toContain("mcp-tag");
+  });
+
+  it("徽标长在 renderItem 里（活跃与归档共用），是 .ti 的兄弟、⋯ 之前", () => {
+    expect(LIST).toContain('s.origin === "mcp"');
+    expect(LIST).toContain('className="pill mini mcp-tag"');
+    const at = LIST.indexOf("mcp-tag");
+    expect(at).toBeGreaterThan(LIST.indexOf('className="ti"'));
+    expect(at).toBeLessThan(LIST.indexOf("menu-wrap"));
   });
 });

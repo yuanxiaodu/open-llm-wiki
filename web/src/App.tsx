@@ -31,6 +31,7 @@ import { WikiVault } from "./pages/WikiVault.tsx";
 //   插件路由           由 /api/site 里启用的插件决定（构建期注册在 web/src/plugins.ts）
 //   /log              改动日志            —— 仅管理员（非管理员由页面按 403 渲染人话页）
 //   /members          管理与设置          —— 要身份（非管理员由页面按 403 渲染人话）
+//   /mcp              重定向到管理模块的 MCP 接入块（/members#mcp）—— 旧链接兼容
 //   其余路径          一律回 /（登录守卫再决定去不去 /login）
 //
 // 已登录页面不再有全局顶栏：Chat/WikiVault 各自把内容包进 <AppShell>；日志/成员在
@@ -139,6 +140,8 @@ export function App() {
               </AppShell>
             }
           />
+          {/* 旧 /mcp 链接：MCP 接入现在是管理模块第四块，重定向保住旧书签。 */}
+          <Route path="mcp" element={<Navigate to="/members#mcp" replace />} />
         </Route>
 
         {/* 配置还没回来时先等：直接打开插件深链（如插件页面）不应该被提前踢回 /。
