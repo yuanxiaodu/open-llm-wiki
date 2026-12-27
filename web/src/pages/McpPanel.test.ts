@@ -95,7 +95,7 @@ describe("一次性原文与二次确认（与邀请链接同一条纪律）", (
     expect(MCP_PANEL).toContain("指令预览");
     expect(MCP_PANEL).toContain("mcp-kit-preview");
     // 常驻预览用占位符，不含任何真令牌
-    expect(MCP_PANEL).toContain('agentConnectionKit(url, "<令牌>")');
+    expect(MCP_PANEL).toContain('agentConnectionKit(url, "<令牌>", serverName)');
     // 可发送给：常见智能体芯片
     expect(MCP_PANEL).toContain("可发送给");
     for (const n of ["DSH", "Claude Code", "Cursor", "Codex", "Qoder"]) {
@@ -105,12 +105,19 @@ describe("一次性原文与二次确认（与邀请链接同一条纪律）", (
   });
 
   it("签发后一次性面板：一键复制指令填入真令牌（主按钮）", () => {
-    expect(MCP_PANEL).toContain("agentConnectionKit(url, panel.token)");
+    expect(MCP_PANEL).toContain("agentConnectionKit(url, panel.token, serverName)");
     expect(MCP_PANEL).toContain('label="一键复制指令"');
     expect(MCP_PANEL).toMatch(
       /label="一键复制指令"\s*className="btn pri"/,
     );
     expect(MCP_PANEL).toContain("指令含令牌原文，只显示这一次");
+  });
+
+  it("服务名来自站点配置（app.toml [mcp] server_name），不在面板里写死", () => {
+    expect(MCP_PANEL).toContain('import { useSiteConfig } from "../site.ts";');
+    expect(MCP_PANEL).toContain("useSiteConfig().mcp_server_name");
+    expect(MCP_PANEL).not.toContain('"pmwiki"');
+    expect(MCP_PANEL).not.toContain('"pm-wiki"');
   });
 
   it("次按钮「仅复制令牌」功能不变；一次性纪律保留", () => {

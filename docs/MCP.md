@@ -10,6 +10,9 @@ Cursor 等）连 `/mcp` 读库、触发摄入、委托知识工作，**不直接
 - MCP 地址 = `PUBLIC_BASE_URL/mcp`，例如 `https://pm.example.com/mcp`。
 - 传输：streamable HTTP，stateless（每请求独立，重部署不丢会话）；鉴权：`Authorization: Bearer <token>`。
 - MCP 与应用同进程：生产必须单 worker（store 写锁、对话守卫、摄入队列都是进程内状态）。
+- 服务名：`app.toml [mcp] server_name`（默认 `wiki`）——客户端配置的 mcpServers 键、
+  工具前缀 `mcp__<name>__…` 与接入指令标题都跟它走；fork 改配置即可换品牌，
+  下文示例以默认名为例。
 
 ## 签发令牌
 
@@ -63,6 +66,12 @@ python -m app.cli token-revoke --id 3   # 吊销
 不要提交进仓库。连上后工具以 `mcp__wiki__guide`、`mcp__wiki__wiki_task`
 等名字出现；服务端 instructions 会自动并入系统提示词。
 
+**只想在某个项目里用**（DSH 的 MCP 连接是 profile 全局，没有项目级开关）：
+给条目加 `toolLoading: on-demand`——工具默认不进任何对话的工具列表；再在该项目
+的 `AGENTS.md` 写明「需要知识库时先调 `mcp__wiki__load_tools`，再按 guide→
+search/read→wiki_task 工序」。其他项目默认用不了，本项目按指令自动启用。
+要硬隔离就另建一个带 wiki 的 profile。
+
 ### Claude Code
 
 ```bash
@@ -92,13 +101,16 @@ claude mcp add --transport http wiki https://pm.example.com/mcp \
 
 连接配好后，把下面这段放进客户端工作区的 `AGENTS.md`（或预设指令/开场白），
 让 agent 知道怎么用这个 wiki（以 DSH 的 `mcp__wiki__` 前缀为例，其他客户端
-换成对应工具名）：
+换成对应工具名）。**推荐项目级启用**：连接配成按需加载（如 DSH 的
+`toolLoading: on-demand`），这段指令只放在需要 wiki 的项目里——其他项目默认
+用不了，本项目按指令自动启用：
 
 ```markdown
 ## 服务器知识库（wiki MCP）
 本机经 MCP 连着服务器知识库，工具前缀 mcp__wiki__。服务器是唯一事实源；
 不要读写任何本地 wiki 镜像。
-- 任务开场先调 mcp__wiki__guide，拿领域约定与库现状。
+- 工具若不在你的工具列表（按需加载模式），先调 mcp__wiki__load_tools 加载。
+  任务开场先调 mcp__wiki__guide，拿领域约定与库现状。
 - 查：mcp__wiki__search 定位 → mcp__wiki__read 读全文；回答引用页面 path。
 - 任何写入（摄入/建页/改页/合并/治理/沉淀查询结果）一律用
   mcp__wiki__wiki_task(instruction) 委托服务端 agent 执行；续话传 task_id。

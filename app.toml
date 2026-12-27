@@ -29,6 +29,10 @@ rules = """
 # [ingest]
 # system_prompt 可选；不写就用内置模板（引用 site.name）。
 
+# [mcp]
+# server_name = "wiki"   # MCP 服务名：客户端配置键与工具前缀（mcp__<name>__…）；
+#                        # 接入指令标题也用它。fork 在自己的配置里改名即可。
+
 [[ui.build_actions]]
 key = "ask"
 icon = "🔍"

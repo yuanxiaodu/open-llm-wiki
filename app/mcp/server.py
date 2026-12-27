@@ -32,6 +32,7 @@ from ..config import settings
 from ..db import connect
 from ..services import agent_tasks
 from ..wiki import store
+from ..wiki_config import get_config
 from .auth import McpIdentity, WikiTokenVerifier, identity_from_claims
 
 logger = logging.getLogger("openllmwiki.mcp")
@@ -74,7 +75,8 @@ class WikiMCPServer(MCPServer):
 
 
 wiki_mcp = WikiMCPServer(
-    name="open-llm-wiki",
+    # 服务名来自 app.toml [mcp] server_name（默认 wiki）：fork 改配置即可换品牌。
+    name=get_config().mcp_server_name,
     instructions=INSTRUCTIONS,
     token_verifier=WikiTokenVerifier(),
     # 令牌是自签的（/api/tokens），应用自己就是 issuer；resource 标识用于

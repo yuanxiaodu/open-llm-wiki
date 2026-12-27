@@ -17,6 +17,7 @@
 | `ui.build_actions` / `ui.readonly_actions` | 对话空态动作卡（key/icon/title/example） |
 | `plugins.enabled` | 启用的插件 id 列表，默认空 |
 | `[plugins.<id>]` | 传给插件 `configure()` 的表 |
+| `[mcp] server_name` | MCP 服务名：客户端配置键与工具前缀 `mcp__<name>__…`、接入指令标题都跟它走。默认 `wiki`；只允许字母/数字/_/-，≤64 位 |
 
 `SCHEMA.md`、`index.md`、`log.md` 属于 wiki 仓库，跟页面一起跟踪（git 历史/备份）；`app.toml` 不生成、不覆盖它们。`SCHEMA.md` 缺失时，应用只补一份默认骨架。
 

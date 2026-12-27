@@ -33,10 +33,18 @@ export interface SiteConfig {
   type_labels: Record<string, string>;
   welcome: WelcomeConfig;
   plugins: PluginNav[];
+  /** MCP 服务名（app.toml [mcp] server_name）：接入套件/配置示例的键与前缀。 */
+  mcp_server_name: string;
 }
 
 /** 与 app/wiki_config.py 的 DEFAULT_SITE_NAME 同值（前端拿不到 Python 常量）。 */
 export const DEFAULT_SITE_NAME = "知识库";
+
+/** 与 app/wiki_config.py 的 DEFAULT_MCP_SERVER_NAME 同值。 */
+export const DEFAULT_MCP_SERVER_NAME = "wiki";
+
+/** 与后端 MCP_NAME_RE 同口径：字母/数字/_/-，1–64 位。 */
+const MCP_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 export const DEFAULT_TYPE_LABELS: Record<string, string> = {
   entity: "实体",
@@ -51,6 +59,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   type_labels: { ...DEFAULT_TYPE_LABELS },
   welcome: DEFAULT_WELCOME,
   plugins: [],
+  mcp_server_name: DEFAULT_MCP_SERVER_NAME,
 };
 
 const TYPE_KEYS = Object.keys(DEFAULT_TYPE_LABELS);
@@ -150,6 +159,10 @@ function normalizePayload(data: unknown): SiteConfig | null {
     type_labels: normalizeTypeLabels(obj.type_labels),
     welcome: normalizeWelcome(obj.welcome),
     plugins: normalizePlugins(obj.plugins),
+    mcp_server_name:
+      typeof obj.mcp_server_name === "string" && MCP_NAME_RE.test(obj.mcp_server_name.trim())
+        ? obj.mcp_server_name.trim()
+        : DEFAULT_MCP_SERVER_NAME,
   };
 }
 

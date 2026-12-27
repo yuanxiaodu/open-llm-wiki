@@ -14,6 +14,7 @@
 // 页面与测试共用这一份，不各抄一遍。
 
 import { apiGet } from "./api.ts";
+import { DEFAULT_MCP_SERVER_NAME } from "./site.ts";
 import { formatStamp } from "./wiki.ts";
 
 /** GET /api/tokens 的一项（api_tokens 表行 + JOIN users 的归属者名字）。 */
@@ -107,12 +108,13 @@ export function mcpUrl(origin: string): string {
 /**
  * DSH / Claude 通用的客户端配置示例（streamable HTTP + Bearer）。
  * `<令牌>` 是占位符：原文只在签发时出现一次，配置里要人自己替换。
+ * serverName 来自站点配置（app.toml [mcp] server_name），不写死品牌。
  */
-export function mcpConfigJson(url: string): string {
+export function mcpConfigJson(url: string, serverName: string = DEFAULT_MCP_SERVER_NAME): string {
   return JSON.stringify(
     {
       mcpServers: {
-        wiki: {
+        [serverName]: {
           type: "streamable-http",
           url,
           headers: { Authorization: "Bearer <令牌>" },
@@ -128,20 +130,25 @@ export function mcpConfigJson(url: string): string {
  * 一键接入指令：通用自述式——介绍服务本身 + 连接参数 + 使用规矩，由智能体按自己
  * 客户端的 MCP 配置方式自行接入（不逐客户端举例）。粘进任何智能体即可。
  * 与令牌原文同纪律：只在签发时出现这一次。
+ * serverName 来自站点配置：配置键、标题与工具前缀示例都跟着它走。
  */
-export function agentConnectionKit(url: string, token: string): string {
+export function agentConnectionKit(
+  url: string,
+  token: string,
+  serverName: string = DEFAULT_MCP_SERVER_NAME,
+): string {
   const uploadUrl = url.replace(/\/mcp$/, "/api/uploads");
   const auth = `Bearer ${token}`;
   const config = JSON.stringify(
     {
       mcpServers: {
-        wiki: { type: "streamable-http", url, headers: { Authorization: auth } },
+        [serverName]: { type: "streamable-http", url, headers: { Authorization: auth } },
       },
     },
     null, 2,
   );
   return [
-    "# wiki 知识库服务 · 本地 Agent 接入指南",
+    `# ${serverName} 知识库服务 · 本地 Agent 接入指南`,
     "",
     "请按照以下步骤把本 MCP 服务配置给本地 Agent 使用，并遵守其中的使用规矩。",
     "（本指令含令牌原文，只显示这一次，请妥善保存。）",
@@ -162,11 +169,17 @@ export function agentConnectionKit(url: string, token: string): string {
     "```json",
     config,
     "```",
-    "配置后重启/重连。工具名带你的客户端 MCP 前缀（如 mcp__wiki__guide）；",
+    `配置后重启/重连。工具名带你的客户端 MCP 前缀（如 mcp__${serverName}__guide）；`,
     "下文用裸名指代。只有 shell 的 agent 可直接用 JSON-RPC 调 tools/list 验证连通。",
     "",
+    "## 配置范围（推荐项目级）",
+    "推荐只在需要本服务的项目里启用：客户端支持按需加载时配成按需（工具默认不进",
+    "工具列表，由项目指令引导加载，如 DSH 的 toolLoading: on-demand）；支持项目级",
+    "配置时写项目级；只有全局配置时才全局，并仅在相关项目语境使用。",
+    "",
     "## 使用规矩",
-    "- 任务开场先调 guide，拿领域约定与库现状。",
+    "- 工具若不在你的工具列表（按需加载模式），先加载本服务工具（如",
+    `  mcp__${serverName}__load_tools）。任务开场先调 guide，拿领域约定与库现状。`,
     "- 查：search 定位 → read 读全文；回答引用页面 path。",
     "- 任何写入（摄入/建页/改页/合并/治理/沉淀查询结果）一律用 wiki_task(instruction)",
     "  委托服务端 agent 执行；续话传 task_id。客户端没有写页工具，不要尝试自己写页。",

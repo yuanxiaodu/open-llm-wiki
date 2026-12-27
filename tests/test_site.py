@@ -72,12 +72,35 @@ def test_site_api_is_public_and_returns_config(client):
     resp = client.get("/api/site")
     assert resp.status_code == 200, resp.text[:400]
     body = resp.json()
-    assert set(body) == {"name", "description", "type_labels", "welcome", "plugins"}
+    assert set(body) == {
+        "name", "description", "type_labels", "welcome", "plugins", "mcp_server_name",
+    }
     assert body["name"] == settings.site_name
     assert body["name"].strip() == body["name"]
     assert body["plugins"] == []
+    # MCP 服务名默认 wiki；fork 在 app.toml [mcp] server_name 里改名（配置化，不写死）。
+    assert body["mcp_server_name"] == "wiki"
     assert set(body["type_labels"]) == {"entity", "concept", "comparison", "query"}
     assert set(body["welcome"]) == {"build", "readonly"}
+
+
+def test_mcp_server_name_is_configurable(tmp_path):
+    """[mcp] server_name 进配置与 /api/site 载荷；坏形状启动即报错。"""
+    from app.wiki_config import WikiConfigError, load_wiki_config
+
+    cfg = tmp_path / "app.toml"
+    cfg.write_text('[mcp]\nserver_name = "pmwiki"\n', encoding="utf-8")
+    config = load_wiki_config(cfg)
+    assert config.mcp_server_name == "pmwiki"
+    assert config.as_site_payload()["mcp_server_name"] == "pmwiki"
+
+    cfg.write_text('[mcp]\nserver_name = "带 空格"\n', encoding="utf-8")
+    with pytest.raises(WikiConfigError):
+        load_wiki_config(cfg)
+
+    # 不写 [mcp] 就用默认值
+    cfg.write_text('[site]\nname = "某站"\n', encoding="utf-8")
+    assert load_wiki_config(cfg).mcp_server_name == "wiki"
 
 
 def test_site_api_reads_settings_at_request_time(client, monkeypatch):

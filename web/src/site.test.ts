@@ -100,6 +100,23 @@ describe("loadSiteName：成功时更新快照、标题与订阅者", () => {
     await Promise.all([loadSiteName(), loadSiteName()]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("mcp_server_name 归一化：合法值进快照，缺失/坏形状落回默认 wiki", async () => {
+    stubFetch(async () => jsonResponse({ name: "某站", mcp_server_name: "pmwiki" }));
+    const site = await freshSite();
+    await site.loadSiteName();
+    expect(site.getSiteConfig().mcp_server_name).toBe("pmwiki");
+  });
+
+  it("mcp_server_name 缺失或非法（空格/超长/坏类型）→ 默认 wiki", async () => {
+    for (const bad of [undefined, "", "带 空格", "a".repeat(65), 42]) {
+      vi.resetModules();
+      stubFetch(async () => jsonResponse({ name: "某站", mcp_server_name: bad }));
+      const site = await freshSite();
+      await site.loadSiteName();
+      expect(site.getSiteConfig().mcp_server_name).toBe("wiki");
+    }
+  });
 });
 
 describe("loadSiteName：失败一律静默，继续用默认站名", () => {

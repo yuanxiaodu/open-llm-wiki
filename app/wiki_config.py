@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,6 +40,11 @@ DEFAULT_TYPE_LABELS: dict[str, str] = {
 }
 DEFAULT_AGENT_PERSONA = "你是这个知识库唯一的维护智能体。说话短，先查再写。"
 DEFAULT_AGENT_RULES = ""
+
+# MCP 服务名：客户端配置里的 mcpServers 键、工具前缀（mcp__<name>__…）与接入指令
+# 标题都用它。fork 在自己的 app.toml 里改名即可，不必动核心代码。
+DEFAULT_MCP_SERVER_NAME = "wiki"
+MCP_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 # Keys are meaningful: ChatWelcome dispatches on them. Unknown keys would render a
 # card whose click does nothing, so they are rejected at load time.
@@ -97,6 +103,7 @@ class WikiConfig:
     welcome_readonly: tuple[WelcomeAction, ...]
     enabled_plugins: tuple[str, ...]
     plugin_options: dict[str, dict[str, Any]]
+    mcp_server_name: str
     source_path: Path | None
 
     def as_site_payload(self) -> dict[str, Any]:
@@ -109,6 +116,7 @@ class WikiConfig:
                 "build": [action.to_dict() for action in self.welcome_build],
                 "readonly": [action.to_dict() for action in self.welcome_readonly],
             },
+            "mcp_server_name": self.mcp_server_name,
         }
 
 
@@ -204,6 +212,7 @@ def _defaults(source: Path | None = None) -> WikiConfig:
         welcome_readonly=DEFAULT_READONLY_ACTIONS,
         enabled_plugins=(),
         plugin_options={},
+        mcp_server_name=DEFAULT_MCP_SERVER_NAME,
         source_path=source,
     )
 
@@ -227,6 +236,7 @@ def load_wiki_config(path: Path | None = None) -> WikiConfig:
     ui = _table(data, "ui")
     type_labels_raw = _table(ui, "type_labels") if "type_labels" in ui else {}
     plugins = _table(data, "plugins")
+    mcp = _table(data, "mcp")
 
     site_name = _string(site.get("name"), "site.name", DEFAULT_SITE_NAME) or DEFAULT_SITE_NAME
     # SITE_NAME is a deployment-level override; it wins over the file.
@@ -272,6 +282,15 @@ def load_wiki_config(path: Path | None = None) -> WikiConfig:
         if not name.replace("_", "").isalnum() or not name.islower():
             raise WikiConfigError(f"app.toml 的插件名不合法：{name!r}")
 
+    mcp_server_name = _string(
+        mcp.get("server_name"), "mcp.server_name", DEFAULT_MCP_SERVER_NAME
+    ) or DEFAULT_MCP_SERVER_NAME
+    if not MCP_NAME_RE.fullmatch(mcp_server_name):
+        raise WikiConfigError(
+            f"app.toml 的 mcp.server_name 不合法：{mcp_server_name!r}"
+            "（只允许字母/数字/_/-，1–64 位）"
+        )
+
     return WikiConfig(
         site_name=site_name,
         description=description,
@@ -283,6 +302,7 @@ def load_wiki_config(path: Path | None = None) -> WikiConfig:
         welcome_readonly=readonly_actions,
         enabled_plugins=enabled_plugins,
         plugin_options=plugin_options,
+        mcp_server_name=mcp_server_name,
         source_path=resolved,
     )
 

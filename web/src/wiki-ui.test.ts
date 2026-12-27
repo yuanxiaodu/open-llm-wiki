@@ -55,11 +55,13 @@ const UI_SOURCES = [
   WIKI_PAGE,
 ];
 
-describe("路由（App.tsx）：/ 即对话，旧地址与 catch-all 都回 /", () => {
-  it("三卡首页已删除：/ 是 Chat，/chat 重定向 /", () => {
-    expect(APP).not.toContain("Home");
+describe("路由（App.tsx）：首页就是对话，/chat 渲染同一页", () => {
+  it("/ 与 /chat 都渲染对话页；核心不认识任何插件", () => {
+    expect(APP).not.toContain("HomeRoute");
+    expect(APP).not.toContain('Navigate to="/book"');
+    expect(APP).not.toContain('plugin.id === "book"');
     expect(APP).toMatch(/<Route index element=\{<Chat \/>\} \/>/);
-    expect(APP).toMatch(/<Route path="chat" element=\{<Navigate to="\/" replace \/>\} \/>/);
+    expect(APP).toMatch(/<Route path="chat" element=\{<Chat \/>\} \/>/);
     expect(APP).toContain('path="chat/:sessionId"');
   });
 

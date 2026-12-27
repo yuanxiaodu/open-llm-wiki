@@ -6,6 +6,7 @@ import { CopyButton } from "../components/CopyButton.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { normalizeMembers } from "../members.ts";
 import type { Member } from "../members.ts";
+import { useSiteConfig } from "../site.ts";
 import {
   TOKEN_NAME_MAX,
   agentConnectionKit,
@@ -56,6 +57,8 @@ export function McpPanel() {
   const me = useIdentity();
   const meId = me?.id ?? null;
   const isAdmin = me?.role === "admin";
+  // MCP 服务名来自站点配置（app.toml [mcp] server_name）：套件标题/配置键/前缀跟着它。
+  const serverName = useSiteConfig().mcp_server_name;
 
   const [tokens, setTokens] = useState<ApiToken[] | null>(null);
   const [loading, setLoading] = useState(true);
@@ -250,7 +253,7 @@ export function McpPanel() {
           <div className="mcp-connect-head">
             <span>复制指令发给你的本地 Agent，它会自行完成接入</span>
             <CopyButton
-              text={agentConnectionKit(url, panel.token)}
+              text={agentConnectionKit(url, panel.token, serverName)}
               label="一键复制指令"
               className="btn pri"
             />
@@ -272,7 +275,7 @@ export function McpPanel() {
         </p>
         <h4 className="mcp-preview-title">指令预览</h4>
         <pre className="mcp-config mcp-kit-preview">
-          <code>{agentConnectionKit(url, "<令牌>")}</code>
+          <code>{agentConnectionKit(url, "<令牌>", serverName)}</code>
         </pre>
       </section>
 

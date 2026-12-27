@@ -126,6 +126,15 @@ describe("mcpConfigJson：DSH/Claude 通用配置示例", () => {
     expect(server!.url).toBe(url);
     expect(server!.headers.Authorization).toBe("Bearer <令牌>");
   });
+
+  it("配置键跟 serverName 走（app.toml [mcp] server_name），不写死品牌", () => {
+    const url = "https://site.test/mcp";
+    const parsed = JSON.parse(mcpConfigJson(url, "pmwiki")) as {
+      mcpServers: Record<string, unknown>;
+    };
+    expect(parsed.mcpServers["pmwiki"]).toBeDefined();
+    expect(parsed.mcpServers["wiki"]).toBeUndefined();
+  });
 });
 
 describe("人话与判据", () => {
@@ -217,6 +226,22 @@ describe("一键接入指令（通用自述式，粘给任何智能体）", () =
     expect(kit).toContain("ingest_document");
     expect(kit).toContain("不要尝试自己写页");
     expect(kit).toContain("唯一事实源");
+  });
+
+  it("项目级引导与按需加载步骤在内（通用表述，不逐客户端举例）", () => {
+    expect(kit).toContain("配置范围（推荐项目级）");
+    expect(kit).toContain("toolLoading: on-demand");
+    expect(kit).toContain("mcp__wiki__load_tools");
+    expect(kit).not.toContain("cordis.patch.yml");
+  });
+
+  it("服务名跟 serverName 走：标题/配置键/工具前缀示例都换（fork 改配置即还原品牌）", () => {
+    const branded = agentConnectionKit(url, token, "pmwiki");
+    expect(branded).toContain("# pmwiki 知识库服务 · 本地 Agent 接入指南");
+    expect(branded).toContain('"pmwiki"');
+    expect(branded).toContain("mcp__pmwiki__guide");
+    expect(branded).toContain("mcp__pmwiki__load_tools");
+    expect(branded).not.toContain("mcp__wiki__");
   });
 
   it("上传配方：地址由 MCP 地址推出 /api/uploads，令牌逐字在内", () => {

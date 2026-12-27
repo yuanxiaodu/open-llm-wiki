@@ -22,8 +22,8 @@ import { WikiVault } from "./pages/WikiVault.tsx";
 // 路由表：
 //   /login            登录页              —— 公开
 //   /i/:token         邀请注册页          —— 公开（注册者本来就没身份）
-//   /                 对话页（无会话）    —— 要身份
-//   /chat             → /（旧地址兼容）
+//   /                 对话页（无会话，等同 /chat）—— 要身份
+//   /chat             对话页（无会话）    —— 要身份
 //   /chat/:id         对话页（带会话）    —— 要身份
 //   /wiki             wiki 索引           —— 要身份
 //   /wiki/versions?path=… 版本历史 + diff —— 要身份（只读）
@@ -114,8 +114,10 @@ export function App() {
         <Route path="/i/:token" element={<Register />} />
 
         <Route element={<AuthOnly />}>
+          {/* 首页就是对话页：直接打开站点域名要落在对话上，不用手输 /chat。
+              /chat 渲染同一页（旧地址兼容），不做重定向跳转。 */}
           <Route index element={<Chat />} />
-          <Route path="chat" element={<Navigate to="/" replace />} />
+          <Route path="chat" element={<Chat />} />
           <Route path="chat/:sessionId" element={<Chat />} />
           <Route path="wiki" element={<WikiVault />}>
             <Route index element={<WikiIndex />} />
