@@ -1274,19 +1274,21 @@ _CORE_TOOLS = [
 ]
 
 
-def _plugin_tools() -> list:
-    """插件贡献的 agent 工具；插件未启用时就是空列表。"""
+def _plugin_tools_by_id() -> dict[str, list]:
+    """插件贡献的 agent 工具，按插件 id 分组；插件未启用时就是空 dict。
+
+    分组是为了按用户过滤（2026-12-28，插件模块权限）：runner 装配时按 actor 的
+    allowed_plugins 快照挑组。PLUGIN_TOOLS 仍是拍平的全量清单，口径不变。
+    """
     from ..plugins import get_plugins
 
-    out: list = []
-    for info in get_plugins():
-        out.extend(info.tools())
-    return out
+    return {info.id: list(info.tools()) for info in get_plugins()}
 
 
 # B 方案（2026-12-26）：核心工具改经 MCP 回环（app/agent/mcp_client.py），runner 只
 # 直挂插件工具；WIKI_TOOLS 仍是"全量工具面"的权威清单（技能 tools: 契约与测试认它）。
-PLUGIN_TOOLS = _plugin_tools()
+PLUGIN_TOOLS_BY_ID = _plugin_tools_by_id()
+PLUGIN_TOOLS = [tool for group in PLUGIN_TOOLS_BY_ID.values() for tool in group]
 WIKI_TOOLS = _CORE_TOOLS + PLUGIN_TOOLS
 # 核心工具名清单（runner 回环的 tool_filter 用：排除 guide——库现状已注入 instructions）。
 CORE_TOOL_NAMES = tuple(tool.name for tool in _CORE_TOOLS)

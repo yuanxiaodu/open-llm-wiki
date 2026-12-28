@@ -1,6 +1,6 @@
 """可见性与成员能力的唯一判定出口。
 
-三件事：
+四件事：
 
 1. **建设权限**（`users.can_build_wiki`）：能摄入材料、建/改/删 wiki 页。管理员恒 true。
    只有使用权限的成员仍能查询、搜索、阅读；查询时智能体新建 query/comparison/summary
@@ -8,6 +8,9 @@
 2. **对话可见范围**（`site_settings.chat_visibility`）：`all` 时沿用"全员可见可发言"，
    `own` 时成员只能看自己的会话；管理员始终看全部。
 3. **身份形状**：登录/`/api/me`/注册三处共用一个 payload，字段不会各写各的。
+4. **插件模块权限**（`user_plugin_denials`，迁移 0015）：拒绝列表模型——无行 = 全部
+   已启用插件可见可用（默认开放）；管理员恒有全部模块。HTTP 闸在核心挂载点注入
+   （deps.make_plugin_guard），agent 工具按 actor 快照过滤，判据只在这里。
 
 为什么单开一层而不是散在路由里：同一套判据要在 chat / search / wiki / agent 四处用，
 各处自己写一份，改一处漏一处就会出现"列表挡住了、搜索没挡""详情 404、SSE 还能看"
@@ -76,6 +79,35 @@ def message_owner_filter(conn: sqlite3.Connection, user) -> int | None:
     return None if sees_all_chats(conn, user) else int(_field(user, "id", 0))
 
 
+def denied_plugins(conn: sqlite3.Connection, user) -> set[str]:
+    """这个用户被收回的插件 id 集合。管理员恒空；缺表（旧库）回退空 = 全部可见。"""
+    if is_admin(user):
+        return set()
+    try:
+        rows = conn.execute(
+            "SELECT plugin_id FROM user_plugin_denials WHERE user_id = ?",
+            (int(_field(user, "id", 0)),),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return set()
+    return {str(row["plugin_id"]) for row in rows}
+
+
+def allowed_plugin_ids(conn: sqlite3.Connection, user) -> list[str]:
+    """这个用户可见/可用的插件 id，按 get_plugins() 的启用顺序。"""
+    from ..plugins import get_plugins
+
+    denied = denied_plugins(conn, user)
+    return [info.id for info in get_plugins() if info.id not in denied]
+
+
+def can_use_plugin(conn: sqlite3.Connection, user, plugin_id: str) -> bool:
+    """单个插件的可用性判据（挂载守卫用）。管理员恒 true。"""
+    if is_admin(user):
+        return True
+    return plugin_id not in denied_plugins(conn, user)
+
+
 def _flag(user, key: str) -> bool:
     """身份 payload 的能力字段：管理员恒 true；老行没有这一列时回退 true（保持旧行为）。"""
     if is_admin(user):
@@ -83,13 +115,29 @@ def _flag(user, key: str) -> bool:
     return bool(_field(user, key, 1))
 
 
-def identity_payload(user) -> dict:
-    """登录 / `/api/me` / 注册三处共用的身份形状。"""
+def identity_payload(user, conn: sqlite3.Connection | None = None) -> dict:
+    """登录 / `/api/me` / 注册三处共用的身份形状。
+
+    plugins 是该用户可见/可用的插件 id 列表（前端据此过滤导航与路由）；token_quota /
+    tokens_used 是额度形状（quota.state：管理员/无限 → token_quota=None）。
+    conn=None 是旧调用方/裸测试的兜底：插件按全部启用算、额度按行内列（缺列回退默认）。
+    """
+    from . import quota as quota_service
+
+    if conn is not None:
+        plugins = allowed_plugin_ids(conn, user)
+    else:
+        from ..plugins import get_plugins
+
+        plugins = [info.id for info in get_plugins()]
+    state = quota_service.state(user)
     return {
         "id": int(_field(user, "id", 0)),
         "name": str(_field(user, "name", "")),
         "role": str(_field(user, "role", "member")),
         "can_build_wiki": _flag(user, "can_build_wiki"),
+        "plugins": plugins,
+        "token_quota": state["token_quota"],
+        "tokens_used": state["tokens_used"],
     }
-
 

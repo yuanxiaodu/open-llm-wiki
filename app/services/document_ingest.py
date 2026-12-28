@@ -15,6 +15,7 @@ from collections import defaultdict
 
 from ..config import settings
 from ..db import connect, utcnow
+from . import quota
 from ..wiki import serialize, store
 from ..wiki_config import get_config
 
@@ -429,7 +430,7 @@ def _actor_name(conn: sqlite3.Connection, actor_id) -> str:
 
 def _human_error(exc: Exception) -> str:
     """异常 → 给人看的中文短句（traceback 只进日志）。"""
-    if isinstance(exc, (DocumentIngestError, ModelOutputError)):
+    if isinstance(exc, (DocumentIngestError, ModelOutputError, quota.QuotaBlocked)):
         return str(exc)[:ERROR_MAX]
     try:
         import openai
@@ -443,6 +444,37 @@ def _human_error(exc: Exception) -> str:
     except Exception:  # noqa: BLE001 - 只为分类，import/openai 新旧版本都别把真错盖掉
         pass
     return "摄入过程出错了（内部错误），可重新发起"
+
+
+def _check_actor_quota(conn: sqlite3.Connection, actor_id) -> None:
+    """额度闸（2026-12-28）：按 job 的触发者现查用户行判。actor_id 空 = 系统/脚本，不拦。
+
+    用尽抛 quota.QuotaBlocked：start_job/retry_job 入口由路由翻 403（MCP 工具翻失败串），
+    _run_job 块边界抛出则收口成 job failed（_human_error 认它，人话进 error 列）。
+    """
+    if actor_id is None:
+        return
+    row = conn.execute("SELECT * FROM users WHERE id = ?", (actor_id,)).fetchone()
+    if row is not None:
+        quota.check(row)
+
+
+def _record_usage(conn: sqlite3.Connection, job_id: int, actor_id) -> None:
+    """job 收尾记账（2026-12-28）：_METRICS 里累好的 prompt/completion tokens 落一笔。
+
+    每个出口（done/failed/cancelled）都经 _run_job 的 finally 走到这里；没跑过模型
+    （metrics 为空/全 0）不落行。actor_id 空 → 系统账（只记账本不动用户累计）。
+    """
+    metrics = getattr(_METRICS, "current", None)
+    if not metrics:
+        return
+    prompt = int(metrics.get("prompt_tokens", 0))
+    completion = int(metrics.get("completion_tokens", 0))
+    if prompt + completion <= 0:
+        return
+    quota.record(conn, actor_id, "document_ingest", prompt, completion,
+                 prompt + completion, job_id=job_id)
+    conn.commit()
 
 
 # --- 创建 / 启动 / 取消 / 中断 ------------------------------------------------
@@ -478,7 +510,10 @@ def start_job(conn: sqlite3.Connection, upload_id: int, actor_id=None,
 
     材料必须 `parse_status='done'` 且有非空的解析正文；否则 DocumentIngestError（中文），
     路由翻 400、agent 工具翻失败串。线程是 daemon：进程退出不会等它。
+
+    额度闸（2026-12-28）排在最前：用尽的成员连任务都不建（QuotaBlocked，路由翻 403）。
     """
+    _check_actor_quota(conn, actor_id)
     row = conn.execute(
         "SELECT id, orig_filename, parse_status, parsed_text_path"
         " FROM upload_files WHERE id = ?",
@@ -544,6 +579,7 @@ def retry_job(conn, job_id: int) -> dict | None:
         return None
     if job["status"] in ("pending", "running"):
         return _job_dict(job)
+    _check_actor_quota(conn, job["actor_id"])
     # Reuse this durable task. Applied pages remain versioned; proposals are regenerated.
     conn.execute("DELETE FROM ingest_candidates WHERE job_id=?", (job_id,))
     _update(conn, job_id, status="pending", quality_status="pending", cancel_requested=0,
@@ -711,6 +747,7 @@ def _run_job(job_id: int) -> None:
     traceback 只进日志——任务表里的 error 永远是给人看的中文短句。
     """
     conn = connect()
+    actor_id = None
     try:
         with _RUN_LOCK:
             job = _job_row(conn, job_id)
@@ -719,6 +756,7 @@ def _run_job(job_id: int) -> None:
             if job["status"] != "pending":
                 # 排队期间被取消 / 已被别的执行者领走：直接退出，不改别人的状态。
                 return
+            actor_id = job["actor_id"]
             event = _cancel_event(job_id)
             if event.is_set():
                 _finish(conn, job_id, "cancelled")
@@ -760,6 +798,9 @@ def _run_job(job_id: int) -> None:
                     if event.is_set() or _job_row(conn, job_id)["cancel_requested"]:
                         _finish(conn, job_id, "cancelled")
                         return
+                    # 额度块边界闸（2026-12-28）：用尽就停在这里（job failed + 人话），
+                    # 已写的页保留、已耗的用量照记。最多超一个块。
+                    _check_actor_quota(conn, actor_id)
                     try:
                         data = _invoke_model(_prompt_messages(
                             job["title"] or filename, chunk, index, len(chunks),
@@ -790,6 +831,7 @@ def _run_job(job_id: int) -> None:
                     if event.is_set() or _job_row(conn, job_id)["cancel_requested"]:
                         _finish(conn, job_id, "cancelled")
                         return
+                    _check_actor_quota(conn, actor_id)
                     proposal = dict(group[0][1])
                     bodies = list(dict.fromkeys(item["body_md"] for _, item in group))
                     if len(bodies) > 1:
@@ -840,6 +882,10 @@ def _run_job(job_id: int) -> None:
                 except Exception:  # noqa: BLE001 - 连 error 都写不进去时只能记日志
                     logger.exception("长文摄入：任务 %s 的失败状态也没写进去", job_id)
     finally:
+        try:
+            _record_usage(conn, job_id, actor_id)
+        except Exception:  # noqa: BLE001 - 记账是旁路，不许拖垮 job 收尾
+            logger.exception("长文摄入：任务 %s 的用量没记上", job_id)
         _METRICS.current = None
         conn.close()
         with _CANCEL_GUARD:

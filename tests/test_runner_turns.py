@@ -96,18 +96,25 @@ def test_agent_instructions_carry_skill_then_library_state(conn, member, vault):
 
 
 def test_turn_permissions_default_to_legacy_values():
-    """旧调用方的 actor dict 只有 id/name：缺省 True/None，不能被判成"没权限/只看自己"。"""
-    assert runner._turn_permissions({"id": 1, "name": "张三"}) == (True, None)
+    """旧调用方的 actor dict 只有 id/name：缺省 True/None/None，不能被判成"没权限/只看自己/没插件"。"""
+    assert runner._turn_permissions({"id": 1, "name": "张三"}) == (True, None, None)
 
 
 def test_turn_permissions_read_the_actor_snapshot():
-    """路由按 access 算好两个快照，runner 只透传：False / user id 原样带出来。"""
+    """路由按 access 算好快照，runner 只透传：False / user id / 插件列表原样带出来。"""
     assert runner._turn_permissions({
         "id": 1, "name": "张三", "can_build_wiki": False, "message_owner_id": 7,
-    }) == (False, 7)
+    }) == (False, 7, None)
     assert runner._turn_permissions({
         "id": 1, "name": "张三", "can_build_wiki": True, "message_owner_id": None,
-    }) == (True, None)
+    }) == (True, None, None)
+    assert runner._turn_permissions({
+        "id": 1, "name": "张三", "plugins": ["book"],
+    }) == (True, None, ("book",))
+    # 空列表是"一个插件都没有"，不是"不过滤"（None 才是不过滤）
+    assert runner._turn_permissions({
+        "id": 1, "name": "张三", "plugins": [],
+    }) == (True, None, ())
 
 
 def test_permission_state_says_query_only_when_build_is_off():
@@ -144,3 +151,33 @@ def test_agent_context_defaults_keep_old_behaviour(conn, member, vault):
     )
     assert ctx.can_build_wiki is True
     assert ctx.message_owner_id is None
+    assert ctx.allowed_plugins is None
+
+
+def test_build_agent_filters_plugin_tools_by_allowed_snapshot(conn, member, vault, monkeypatch):
+    """插件工具按 actor 的 allowed_plugins 快照挑组（2026-12-28）：
+
+    None = 全量（旧行为）；空元组 = 一个都不挂；给了 id 只挂那一组。
+    核心工具经 MCP 回环，不受插件权限影响（这里不验回环，只验直挂面）。
+    """
+    tool_a, tool_b = object(), object()
+    monkeypatch.setattr(runner, "PLUGIN_TOOLS_BY_ID", {"alpha": [tool_a], "beta": [tool_b]})
+    monkeypatch.setattr(runner, "PLUGIN_TOOLS", [tool_a, tool_b])
+
+    agent, ctx = runner._build_agent(
+        conn, member.session_id, "张三", threading.Lock(), 0,
+        allowed_plugins=("alpha",),
+    )
+    assert agent.tools == [tool_a]
+    assert ctx.allowed_plugins == ("alpha",)
+
+    agent, _ = runner._build_agent(
+        conn, member.session_id, "张三", threading.Lock(), 0,
+        allowed_plugins=(),
+    )
+    assert agent.tools == []
+
+    agent, _ = runner._build_agent(
+        conn, member.session_id, "张三", threading.Lock(), 0,
+    )
+    assert agent.tools == [tool_a, tool_b]

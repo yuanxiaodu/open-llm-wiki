@@ -26,6 +26,7 @@ import logging
 from pathlib import Path
 
 from ..config import settings
+from . import quota
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,16 @@ def describe_image(path: Path) -> str | None:
             }],
             max_tokens=MAX_TOKENS,
         )
+        # token 额度计量（2026-12-28）：usage 就在响应上，记进上游开的汇
+        # （uploads.finalize_upload 的 quota.collecting）；没开汇静默跳过。
+        # 签名不变——身份在调用链上游，这里只管用量。
+        usage = getattr(response, "usage", None)
+        if usage is not None:
+            quota.note(
+                getattr(usage, "prompt_tokens", 0) or 0,
+                getattr(usage, "completion_tokens", 0) or 0,
+                getattr(usage, "total_tokens", 0) or 0,
+            )
         content = response.choices[0].message.content
     except Exception as exc:  # noqa: BLE001 - 视觉是"尽力而为"：失败只让这一份材料解析失败
         logger.warning("图片 %s 视觉调用失败：%r", path.name, exc)

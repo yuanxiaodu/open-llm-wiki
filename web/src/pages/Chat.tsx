@@ -24,6 +24,7 @@ import { MessageList, Notices } from "../components/MessageList.tsx";
 import type { Notice } from "../components/MessageList.tsx";
 import { SessionList } from "../components/SessionList.tsx";
 import { ARCHIVED_TEXT, EMPTY_TITLE } from "../copy.ts";
+import { formatTokens } from "../members.ts";
 import type { MessageRow, SessionDetail, SessionSummary } from "../types.ts";
 import { canSendMessage, messageForm, normalizeStagedUpload, withoutStaged } from "../uploads.ts";
 import type { StagedUpload } from "../uploads.ts";
@@ -47,6 +48,12 @@ import { mockChunks, mockPostMessage, readMockKind } from "../mockstream.ts";
 //
 // 这一页自己管的是：会话 CRUD 与上传、页面级横幅那一份状态、乐观行与"库里没有的块"
 // 的兜底副本（extras）、窄屏抽屉的开关与焦点归还，以及渲染。
+
+/**
+ * 有限额度用尽时输入区提示位那句话（2026-12-28）。客户端先拦一道省一次往返；
+ * 服务端 403 仍是权威，现有错误处理原样保留。只此一处用，按 copy.ts 的判据留在原地。
+ */
+const QUOTA_EXHAUSTED_TEXT = "Token 额度已用完，找管理员提额";
 
 /** 发消息。这条路由收的是**表单**不是 JSON（chat.py：`content: str = Form("")`）：
  * 拿 apiPost 发 JSON 的话后端读到的 content 是空串，回来一句 400「空消息不入库」，
@@ -571,7 +578,7 @@ export function Chat() {
   }, [searchParams, setSearchParams]);
 
   async function send() {
-    if (archived || sending || creating || uploading) return;
+    if (archived || sending || creating || uploading || quotaExhausted) return;
     const text = draft.trim();
     const uploadIds = staged.map((s) => s.id);
     if (!canSendMessage(text, staged)) return;
@@ -634,6 +641,14 @@ export function Chat() {
   const summary = sessions.find((s) => s.id === sid) ?? null;
   // 归档的会话整块禁用输入区，提示位就是后端那句 400（不是前端自己编的"只读"）
   const archived = detail?.status === "archived" || (import.meta.env.DEV && mock === "archived");
+  /**
+   * 有限额度账号（token_quota != null）：输入区附近显示一行用量；用尽时客户端禁发。
+   * 无限/管理员（null）不显示、不拦。用量是身份 payload 的快照，随 /api/me 刷新；
+   * ?? 兜底是防旧后端/旧快照缺键（undefined 不当成有限额度）。
+   */
+  const quota = me.token_quota ?? null;
+  const tokensUsed = me.tokens_used ?? 0;
+  const quotaExhausted = quota !== null && tokensUsed >= quota;
   /**
    * 「重发」跟着会话状态一起灭（裁定 R-S3-19）：归档会话上输入区整块 disabled，预填进去那句
    * 既改不了也发不出去，旁边还写着「这个会话已归档，不能再发言」——一颗点了只会把话塞进灰框里
@@ -772,13 +787,19 @@ export function Chat() {
           />
         )}
 
+        {quota !== null && (
+          <p className={`quota-line${quotaExhausted ? " bad" : ""}`} role="status">
+            Token 额度：已用 {formatTokens(tokensUsed)} / {formatTokens(quota)}
+          </p>
+        )}
+
         <Composer
           draft={draft}
           onDraft={setDraft}
           onSend={() => void send()}
           onFiles={(files) => void stageFiles(files)}
-          disabled={archived}
-          disabledHint={archived ? ARCHIVED_TEXT : undefined}
+          disabled={archived || quotaExhausted}
+          disabledHint={archived ? ARCHIVED_TEXT : quotaExhausted ? QUOTA_EXHAUSTED_TEXT : undefined}
           allowUploads={canBuild}
           sending={sending}
           streaming={streaming}

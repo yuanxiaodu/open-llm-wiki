@@ -6,6 +6,7 @@ import {
   MEMBER_NAME_MAX,
   buildPeopleRows,
   canRemove,
+  formatTokens,
   invitePurposeLabel,
   inviteState,
   inviteUrl,
@@ -14,7 +15,10 @@ import {
   normalizeMembers,
   normalizeSiteSettings,
   openedLabel,
+  quotaFromInput,
+  quotaLabel,
   roleLabel,
+  toggleDenied,
   validMemberName,
 } from "./members.ts";
 import type { Invite, Member } from "./members.ts";
@@ -39,6 +43,10 @@ describe("normalizeMembers：剔掉坏行，权限/用途字段归一", () => {
     expect(got.users[0].can_build_wiki).toBe(true);
     expect(got.users[1].can_build_wiki).toBe(false);
     expect(got.users[2].can_build_wiki).toBe(true);
+    // 额度/模块新列（2026-12-28）：旧数据缺列 → null / 0 / []
+    expect(got.users[0].token_quota).toBeNull();
+    expect(got.users[0].tokens_used).toBe(0);
+    expect(got.users[0].denied_plugins).toEqual([]);
     expect(got.invites).toHaveLength(2);
     expect(got.invites[0].used_count).toBe(1);
     expect(got.invites[0].purpose).toBe("register");
@@ -50,6 +58,28 @@ describe("normalizeMembers：剔掉坏行，权限/用途字段归一", () => {
   it("非数组/空 → 空表", () => {
     expect(normalizeMembers(null)).toEqual({ users: [], invites: [] });
     expect(normalizeMembers({})).toEqual({ users: [], invites: [] });
+  });
+
+  it("额度/模块新列：合法值原样；写坏的值走兜底（null/0/[]）", () => {
+    const got = normalizeMembers({
+      users: [
+        {
+          id: 1, name: "张三", role: "member",
+          token_quota: 100_000_000, tokens_used: 1_500_000, denied_plugins: ["book"],
+        },
+        { id: 2, name: "李四", role: "admin", token_quota: null, tokens_used: 42 },
+        { id: 3, name: "王五", role: "member", token_quota: "x", tokens_used: null, denied_plugins: "book" },
+      ],
+    });
+    expect(got.users[0].token_quota).toBe(100_000_000);
+    expect(got.users[0].tokens_used).toBe(1_500_000);
+    expect(got.users[0].denied_plugins).toEqual(["book"]);
+    expect(got.users[1].token_quota).toBeNull();
+    expect(got.users[1].tokens_used).toBe(42);
+    expect(got.users[1].denied_plugins).toEqual([]);
+    expect(got.users[2].token_quota).toBeNull();
+    expect(got.users[2].tokens_used).toBe(0);
+    expect(got.users[2].denied_plugins).toEqual([]);
   });
 });
 
@@ -131,6 +161,9 @@ function member(over: Partial<Member> = {}): Member {
     last_login_at: null,
     deactivated_at: null,
     can_build_wiki: true,
+    token_quota: null,
+    tokens_used: 0,
+    denied_plugins: [],
     ...over,
   };
 }
@@ -249,5 +282,61 @@ describe("buildPeopleRows：成员与邀请合并成统一生命周期表", () =
 
   it("空输入 → 空表", () => {
     expect(buildPeopleRows([], [])).toEqual([]);
+  });
+});
+
+// ---------- Token 额度与模块权限（2026-12-28） ----------
+
+describe("formatTokens：M/K 缩写，一位小数，整数去 .0", () => {
+  it("边界：999 原数、1000 进 K、1.5M、100M", () => {
+    expect(formatTokens(999)).toBe("999");
+    expect(formatTokens(1000)).toBe("1K");
+    expect(formatTokens(1_500_000)).toBe("1.5M");
+    expect(formatTokens(100_000_000)).toBe("100M");
+  });
+
+  it("其余形状：0、小数、K 档小数、非有限数兜底 0", () => {
+    expect(formatTokens(0)).toBe("0");
+    expect(formatTokens(12.5)).toBe("12.5");
+    expect(formatTokens(1500)).toBe("1.5K");
+    expect(formatTokens(1_000_000)).toBe("1M");
+    expect(formatTokens(2_500_000)).toBe("2.5M");
+    expect(formatTokens(NaN)).toBe("0");
+    expect(formatTokens(Infinity)).toBe("0");
+  });
+});
+
+describe("quotaLabel：已用 X / Y；null 额度=无限", () => {
+  it("有限额度与无限额度各一句", () => {
+    expect(quotaLabel({ token_quota: 100_000_000, tokens_used: 1_500_000 })).toBe("已用 1.5M / 100M");
+    expect(quotaLabel({ token_quota: null, tokens_used: 0 })).toBe("已用 0 / 无限");
+    expect(quotaLabel({ token_quota: 1000, tokens_used: 999 })).toBe("已用 999 / 1K");
+  });
+});
+
+describe("toggleDenied：在列表里=恢复（移除），不在=收回（加入）；不改入参", () => {
+  it("加入与移除都返回新数组", () => {
+    const before = ["book"];
+    expect(toggleDenied(before, "next")).toEqual(["book", "next"]);
+    expect(toggleDenied(before, "book")).toEqual([]);
+    expect(before).toEqual(["book"]); // 入参不被污染（乐观更新/回滚各拿各的副本）
+    expect(toggleDenied([], "book")).toEqual(["book"]);
+  });
+});
+
+describe("quotaFromInput：百万单位输入 → token 整数；坏输入不可提交", () => {
+  it("整数/小数/去空白；提交时 Math.round(x*1e6)", () => {
+    expect(quotaFromInput("100")).toBe(100_000_000);
+    expect(quotaFromInput("1.5")).toBe(1_500_000);
+    expect(quotaFromInput("0")).toBe(0);
+    expect(quotaFromInput(" 2 ")).toBe(2_000_000);
+    expect(quotaFromInput("1.2345678")).toBe(1_234_568);
+  });
+
+  it("空/不是数/负数 → null（后端也会 400 兜底）", () => {
+    expect(quotaFromInput("")).toBeNull();
+    expect(quotaFromInput("   ")).toBeNull();
+    expect(quotaFromInput("abc")).toBeNull();
+    expect(quotaFromInput("-1")).toBeNull();
   });
 });

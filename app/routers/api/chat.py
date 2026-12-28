@@ -44,7 +44,7 @@ from ...db import connect
 from ...deps import Conn, RequiredUser
 from ...services import access
 from ...services import chat as svc
-from ...services import search, uploads
+from ...services import quota, search, uploads
 
 logger = logging.getLogger("openllmwiki.chat")
 
@@ -151,6 +151,12 @@ async def post_message(
     _require_writable(conn, session_id, user)
     if upload_ids:
         _require_ingest_permission(user)
+    # 额度闸（2026-12-28）：用尽的成员只读保留，新消息不受理——排在 append_human
+    # 之前，不先落库再拒（与 409 重入闸同口径）。附件解析（视觉）也烧 token，同一道闸。
+    try:
+        quota.check(user)
+    except quota.QuotaBlocked as exc:
+        raise HTTPException(403, str(exc)) from exc
     if len(content) > search.MAX_BODY:
         raise HTTPException(
             400, f"这条消息太长了（最长 {search.MAX_BODY} 字），拆成几条再发"
@@ -222,6 +228,7 @@ async def post_message(
             "name": user["name"],
             "can_build_wiki": access.can_build_wiki(user),
             "message_owner_id": access.message_owner_filter(conn, user),
+            "plugins": access.allowed_plugin_ids(conn, user),
         })
     if attachments:
         return {"id": mid, "attachments": attachments}
@@ -603,11 +610,19 @@ async def _tail(session_id: int, last_event_id: int, after_seq: int | None = Non
                 seq = int(event["seq"])
                 yield _frame(_frame_id(seq, offset), event["type"], event["payload_json"])
             if row["usage_json"] is not None or row["truncated"]:
-                # usage 恒为 null：SDK 的流式结果不暴露 token 用量，S2 的 usage_json
-                # 只是"这一轮跑完了"的记号（'{}' 或 NULL，见 runner.DONE_USAGE 那张表），
-                # 不是用量。token 用量去 DeepSeek 控制台看（计划 Global Constraints）。
+                # usage（2026-12-28 起）：正常收尾的 usage_json 是真实用量
+                # （runner._seal 写入，include_usage 开了之后 SDK 流末报的）；'{}'、
+                # NULL、解析不动的都发 null——done 判据本身只看封口形状，不看用量。
+                usage = None
+                if row["usage_json"]:
+                    try:
+                        parsed = json.loads(row["usage_json"])
+                    except ValueError:
+                        parsed = None
+                    if isinstance(parsed, dict) and parsed.get("total_tokens"):
+                        usage = parsed
                 yield _frame(_frame_id(seq, offset + 1), "done",
-                             {"message_id": message_id, "usage": None})
+                             {"message_id": message_id, "usage": usage})
                 return
             await asyncio.sleep(POLL_SECONDS)
     finally:

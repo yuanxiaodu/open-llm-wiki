@@ -1455,6 +1455,20 @@
   cursor: progress;
 }
 
+/* Token 额度列（2026-12-28）：用量文字 + 「调整」按钮同行；模块列多颗 checkbox 并排。 */
+.user-row .quota-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.user-row .plugin-toggles {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
 /* 统一生命周期表：重置链接待用的小徽标（主色淡底，与 .pill.on / MCP 徽标同一个调子）。 */
 .user-row .reset-tag {
   margin-left: 8px;
@@ -1650,6 +1664,12 @@
 
 .modal .input {
   margin-bottom: 8px;
+}
+
+/* 额度弹窗的「无限额度」勾选：盖过 .modal label 的 block，与输入框拉开一点距离 */
+.modal .quota-unlimited {
+  display: flex;
+  margin: 4px 0 8px;
 }
 
 .modal .modal-tip {

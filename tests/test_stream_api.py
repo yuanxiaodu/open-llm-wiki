@@ -296,6 +296,32 @@ def test_a_tool_call_without_its_result_still_ends_at_done(fresh_db, client, con
     assert seen[-1]["data"] == {"message_id": mid, "usage": None}
 
 
+def test_done_carries_the_real_usage_when_the_turn_reported_it(fresh_db, client, conn):
+    """2026-12-28：封口写了真实用量时，done 帧把它带出去（'{}'/NULL/坏 JSON 仍是 null）。"""
+    sid = fresh_db["session_id"]
+    api_login(client, MEMBER_PHONE, MEMBER_PASSWORD)
+    usage = {"input_tokens": 100, "output_tokens": 50, "total_tokens": 150, "requests": 1}
+    cur = conn.execute(
+        "INSERT INTO messages (session_id, seq, role, content, created_at, truncated,"
+        " usage_json) SELECT ?, COALESCE(MAX(seq), 0) + 1, 'agent', '查过了。', ?, 0, ?"
+        " FROM messages WHERE session_id = ?",
+        (sid, utcnow(), json.dumps(usage), sid),
+    )
+    mid = int(cur.lastrowid)
+
+    with client.stream("GET", f"/api/chat/{sid}/stream") as resp:
+        seen = list(_frames(resp))
+    assert seen[-1]["event"] == "done"
+    assert seen[-1]["data"] == {"message_id": mid, "usage": usage}
+
+    # 空对象记号（上游没报用量）与坏 JSON 都发 null，不影响 done 判据
+    for marker in ("{}", "not-json"):
+        conn.execute("UPDATE messages SET usage_json = ? WHERE id = ?", (marker, mid))
+        with client.stream("GET", f"/api/chat/{sid}/stream") as resp:
+            seen = list(_frames(resp))
+        assert seen[-1]["data"] == {"message_id": mid, "usage": None}
+
+
 # --- 事件归到具体的一条 agent 消息（裁定 R-S2-20，迁移 0006） ----------------------
 
 

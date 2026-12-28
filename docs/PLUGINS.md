@@ -70,10 +70,35 @@ plugin = MyPlugin()
 ```
 
 - `id` 不等于包名、`name`/`nav` 缺失、import 失败 → 启动失败，不静默跳过。
-- `routers()` 返回的 router 由核心 `include_router(..., include_in_schema=False)` 挂到 `/api` 下。
+- `routers()` 返回的 router 由核心 `include_router(..., include_in_schema=False)` 挂到 `/api` 下，
+  并统一注入按用户的模块守卫（见下节「按用户的模块权限」）——插件自身不用写权限代码。
 - `tools()` 返回的 agent 工具会并入 `WIKI_TOOLS`；工具名重复 → 启动失败。工具还必须在 `app/agent/skill/llm-wiki.md` 的 `tools:` 清单里声明。
+  装配时按触发者的允许插件列表过滤（同下节）。
 - `configure(options)` 接收 `[plugins.<id>]` 表。
 - `startup(conn)` 在 DB 迁移、vault 初始化之后调用；`shutdown()` 在进程退出时调用。
+
+## 按用户的模块权限（2026-12-28）
+
+默认**全员可见可用**所有已启用插件；管理员可在「管理 → 人员」按用户收回/恢复某个模块。
+存储是拒绝列表（`user_plugin_denials`，迁移 0015）：无行 = 全部可见，新启用的插件自动对所有人可见。
+管理员恒有全部模块，不能被收回。
+
+判据只在 `app/services/access.py` 一处（`denied_plugins` / `allowed_plugin_ids` / `can_use_plugin`），
+四个消费点共用：
+
+1. **HTTP**：核心挂载点（`app/routers/api/__init__.py`）给每个插件的全部路由注入
+   `deps.make_plugin_guard(plugin_id)`——未登录 401，被收回 403「当前账号没有开通这个模块」，
+   网页 session 与 Bearer API token 同一套判据。插件代码零改动。
+2. **身份**：`/api/me`、登录、注册响应带 `plugins`（允许的插件 id 列表）。前端 `App.tsx`
+   按它挂插件路由、`AppShell` 按它过滤导航；被收回者深链落 catch-all 回首页。
+   `/api/site` 仍是公开的全局启用清单（形状不变），按用户的过滤走身份——因为 site 配置
+   前端一次性缓存，而登录是 SPA 跳转不整页刷新。
+3. **agent 工具**：路由把 `access.allowed_plugin_ids` 算进 actor 快照，runner 装配时按
+   `PLUGIN_TOOLS_BY_ID` 挑组；被收回的插件工具不进这一轮的工具面。
+4. **管理 API**：`PATCH /api/members/{id}/plugins {"denied_plugins": [...]}` 整组替换；
+   `GET /api/members` 给每个用户附 `denied_plugins`。管理员目标 400，未知插件 id 400。
+
+前端 flag 只决定"摆不摆入口"，真闸在后端 403（与 `can_build_wiki` 同一条纪律）。
 
 ### 为什么插件路由不进 OpenAPI
 
@@ -107,7 +132,8 @@ export default plugin;
 - `web/src/plugins.ts` 用 Vite `import.meta.glob("../../plugins/*/web/index.tsx", { eager: true })` 自动发现，不需要改核心注册表。
 - `@app/*` 别名指向 `web/src/*`，插件可以引用核心组件（`@app/components/AppShell.tsx`、`@app/api.ts` 等）。
 - 插件 CSS 由插件入口自己 import。
-- `App.tsx` 只挂载 `/api/site` 里启用的插件 id 对应的路由；`AppShell` 只显示这些插件的 nav。
+- `App.tsx` 只挂载 `/api/site` 启用 **且** 身份 `plugins` 允许的插件路由；`AppShell` 同样按身份过滤 nav
+  （`plugins == null` 的旧身份数据兜底为全显示）。
 - 插件路由默认放在登录守卫内（需要身份）。如果要做公开页面，目前需要改核心或另开接口，先不要假设。
 
 ### 构建期限制

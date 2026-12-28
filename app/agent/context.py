@@ -26,6 +26,9 @@ SDK 原样塞进 RunContextWrapper 的 `.context`（裁定 R-S2-2 已用探针�
 - `message_owner_id`（2026-10-30）：对话可见范围是 `own` 时，搜索的消息命中只许出现
   这个 user 的会话（None = 不过滤，`all` 模式与管理员都是这个值）。tools 的 search
   把它交给 services.search；默认 None 与迁移前完全一致。
+- `allowed_plugins`（2026-12-28）：触发这一轮的人可见/可用的插件 id 快照（路由按
+  access.allowed_plugin_ids 算好交进来）。runner 装配 Agent 时据此过滤插件工具；
+  None = 不过滤（全量 PLUGIN_TOOLS），只为裸造上下文的旧测试/脚本保持旧行为。
 
 为什么不把裸 conn 当 context 交进去：那样 hooks 就得自己再从构造函数里拿一份
 session_id，同一个事实两处存着，装配时漏一个就是"事件记到别的会话里"这种难查的错。
@@ -57,6 +60,7 @@ class AgentContext:
     can_build_wiki / message_owner_id 都是"触发这一轮的人"的能力与可见范围快照
     （2026-10-30）：前者决定工具能不能改库，后者决定 search 里看不看得到别人的会话。
     两个都带默认值，裸造上下文的旧测试不用陪绑。
+    allowed_plugins 同理（2026-12-28）：插件模块权限的快照，默认 None 不过滤。
     """
 
     conn: sqlite3.Connection
@@ -68,4 +72,4 @@ class AgentContext:
     can_build_wiki: bool = True
     message_owner_id: int | None = None
     user_id: int | None = None
-
+    allowed_plugins: tuple[str, ...] | None = None

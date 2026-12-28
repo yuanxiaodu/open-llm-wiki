@@ -13,7 +13,8 @@
 //      形状先钉在这儿。
 //
 // 身份存 sessionStorage（不是 localStorage）：关标签页即退，和 cookie session
-// 的生命周期观感一致。键名 "identity"，值 {id,name,role,can_build_wiki}。
+// 的生命周期观感一致。键名 "identity"，值 {id,name,role,can_build_wiki,plugins,
+// token_quota,tokens_used}。
 
 /**
  * sessionStorage 里的身份条目。
@@ -28,6 +29,12 @@ export interface Identity {
   role: string;
   /** 能不能摄入材料 / 让智能体改 wiki；只有使用权限的成员为 false。 */
   can_build_wiki: boolean;
+  /** 该用户可见/可用的插件 id 列表（管理员=全部启用插件）；null=不限（旧数据兜底）。 */
+  plugins: string[] | null;
+  /** Token 额度；null=无限（管理员恒 null）。用尽后只读保留、禁止新消耗（后端 403 权威）。 */
+  token_quota: number | null;
+  /** 终身累计已用 token。 */
+  tokens_used: number;
 }
 
 const IDENTITY_KEY = "identity";
@@ -38,6 +45,10 @@ const IDENTITY_KEY = "identity";
  * 旧版本存的是 {id,name,role}，**没有** can_build_wiki——那种老数据一律按 true 处理
  * （迁移前所有成员本来都能建设，按 false 兜底会把所有人瞬间锁成只读）。
  * 有这一项但被写成 0/1 也认（手写 sessionStorage / 旧序列化都可能这样）。
+ *
+ * 额度/模块三个新键（2026-12-28）同一条纪律：旧数据没有它们时 plugins 按 null
+ * （不限）、token_quota 按 null（无限）、tokens_used 按 0——不能因为旧快照把人
+ * 瞬间锁成"额度用完"或"一个模块都没有"。
  */
 export function normalizeIdentity(raw: unknown): Identity | null {
   if (typeof raw !== "object" || raw === null) return null;
@@ -46,11 +57,19 @@ export function normalizeIdentity(raw: unknown): Identity | null {
     return null;
   }
   const flag = v.can_build_wiki;
+  const plugins = Array.isArray(v.plugins)
+    ? v.plugins.filter((item): item is string => typeof item === "string")
+    : null;
+  const quota = v.token_quota;
+  const used = v.tokens_used;
   return {
     id: v.id,
     name: v.name,
     role: v.role,
     can_build_wiki: typeof flag === "boolean" ? flag : flag === 0 ? false : true,
+    plugins,
+    token_quota: typeof quota === "number" && Number.isFinite(quota) ? quota : null,
+    tokens_used: typeof used === "number" && Number.isFinite(used) ? used : 0,
   };
 }
 

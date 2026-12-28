@@ -369,3 +369,30 @@ describe("可见范围：当前会话详情 404 时提示并回 /（2026-10-30�
     expect(CHAT).toContain('pushNotice(errText(e, "这场会话没拉下来"));');
   });
 });
+
+describe("Token 额度：有限额度显示用量，用尽客户端禁发（2026-12-28）", () => {
+  it("用量行只对有限额度（token_quota != null）渲染；formatTokens 从 members.ts 来（纯函数无环）", () => {
+    expect(CHAT).toContain('import { formatTokens } from "../members.ts";');
+    expect(CHAT).toContain("const quota = me.token_quota ?? null;");
+    expect(CHAT).toContain("{quota !== null && (");
+    expect(CHAT).toContain("Token 额度：已用 {formatTokens(tokensUsed)} / {formatTokens(quota)}");
+  });
+
+  it("禁发条件：已用 >= 额度；无限（null）不拦；send() 的守卫带上它", () => {
+    expect(CHAT).toContain("const quotaExhausted = quota !== null && tokensUsed >= quota;");
+    expect(CHAT).toMatch(
+      /async function send\(\) \{\s*if \(archived \|\| sending \|\| creating \|\| uploading \|\| quotaExhausted\) return;/,
+    );
+  });
+
+  it("用尽时输入区整块禁用 + 人话提示；服务端 403 的现有错误处理不删", () => {
+    expect(CHAT).toContain('const QUOTA_EXHAUSTED_TEXT = "Token 额度已用完，找管理员提额";');
+    expect(CHAT).toContain("disabled={archived || quotaExhausted}");
+    expect(CHAT).toContain(
+      "disabledHint={archived ? ARCHIVED_TEXT : quotaExhausted ? QUOTA_EXHAUSTED_TEXT : undefined}",
+    );
+    // 开流/发送失败那条路照旧把后端人话摆上横幅（403 权威仍在）
+    expect(CHAT).toContain('pushNotice(errText(e, "发不出去，检查一下网络再试"))');
+    expect(CHAT).toContain("onNotice: pushNotice,");
+  });
+});

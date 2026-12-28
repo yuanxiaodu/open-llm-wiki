@@ -36,8 +36,9 @@ describe("首页输入直接可用：没有会话时自动建会话", () => {
     expect(CHAT).toContain("await runTurn(targetSid, posted.id, text);");
   });
 
-  it("Composer 只有归档才 disable；没有会话不再是禁用条件", () => {
-    expect(CHAT).toContain("disabled={archived}");
+  it("Composer 只在归档或额度用尽时 disable；没有会话不再是禁用条件", () => {
+    // 2026-12-28：额度用尽（quotaExhausted）与归档并列成为整块禁用的条件
+    expect(CHAT).toContain("disabled={archived || quotaExhausted}");
     expect(CHAT).not.toMatch(/disabled=\{sid === null \|\| detail === null/);
   });
 

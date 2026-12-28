@@ -43,7 +43,7 @@ import logging
 import re
 import sqlite3
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import openai
@@ -51,11 +51,11 @@ from agents import Agent, Runner
 from agents.exceptions import MaxTurnsExceeded, ModelBehaviorError
 from agents.run_config import RunConfig, ToolExecutionConfig
 from agents.stream_events import RawResponsesStreamEvent
-from openai.types.responses import ResponseTextDeltaEvent
+from openai.types.responses import ResponseCompletedEvent, ResponseTextDeltaEvent
 
 from ..db import utcnow
 from ..config import settings
-from ..services import chat as chat_service, git_sync
+from ..services import chat as chat_service, git_sync, quota
 from ..services.llm import make_model, model_settings
 from ..wiki import lint as wiki_lint
 from ..wiki_config import get_config
@@ -64,7 +64,7 @@ from .context import AgentContext
 from .hooks import EVENT_SYSTEM, WikiHooks, append_event
 from .mcp_client import make_server
 from .prompt import BASE_STYLE, SKILL_VERSION
-from .tools import CORE_TOOL_NAMES, PLUGIN_TOOLS, lint_errors
+from .tools import CORE_TOOL_NAMES, PLUGIN_TOOLS, PLUGIN_TOOLS_BY_ID, lint_errors
 from ..mcp.auth import mint_turn_token
 
 logger = logging.getLogger("openllmwiki.agent")
@@ -136,19 +136,24 @@ CONTEXT_TEXT = "这一会话太长了，装不进模型的窗口。开一场新�
 # （spec §8，payload 只有 {"text": …}，code 被刻意丢掉），前端按 type==system + 文案识别
 # "待重试"，别按 code 找。
 
-# 封口写进 usage_json 的那个空对象。S2 拿不到 token 用量（SDK 的流式结果不给，
-# 计划 Global Constraints），所以它**不是**用量，而是"这一轮跑完了"的记号：
+# 封口写进 usage_json 的兜底空对象。2026-12-28 起正常收尾写的是**真实用量**
+# （llm.model_settings 开了 include_usage，_relay 从每次模型调用的 ResponseCompletedEvent
+# 累加进 turn.usage，_seal 落账）；上游没报用量时仍写这个空对象——它同时是
+# "这一轮跑完了"的记号：
 # 尾读的收尾判据是 `usage_json IS NOT NULL OR truncated=1`（Task 5），
 # 而启动封口只挑 `usage_json IS NULL AND truncated=0`（db.seal_orphan_agent_messages）——
 # 记号写成 NULL 的话，跑完了的行会被下次启动当成"半截"再补一次「（回复中断）」
 # （那个标记的字面量在 db.SEAL_MARK，这里不写第二遍）。
 #
-# 于是一行 agent 消息只可能是这三种形状之一，**区分"跑完了"与"断了"看 truncated，
+# 于是一行 agent 消息只可能是这几种形状之一，**区分"跑完了"与"断了"看 truncated，
 # 不看 usage_json 是不是 NULL**（T4a 报告 §4 末那条口径提醒，Task 5 的尾读照此写）：
 #
-#   usage_json='{}'  truncated=0  这一轮正常收尾（本文件 _seal 的默认）
-#   usage_json=NULL  truncated=1  这一轮失败了，runner 自己封的口（本文件 _fail）
-#   usage_json='{}'  truncated=1  进程被杀留下的半截，下次启动由 db 那边封的口
+#   usage_json=用量JSON/'{}'  truncated=0  这一轮正常收尾（本文件 _seal）
+#   usage_json=NULL           truncated=1  这一轮失败了，runner 自己封的口（本文件 _fail）
+#   usage_json='{}'           truncated=1  进程被杀留下的半截，下次启动由 db 那边封的口
+#
+# 失败封口 usage_json 保持 NULL（形状不变），但失败前烧掉的 token 照样进 token_usage
+# 账本（_seal 里记）；进程被杀的半截轮漏计（启动封口不记账，可接受的少量误差）。
 DONE_USAGE = "{}"
 
 
@@ -159,6 +164,10 @@ class _Turn:
     db_lock 与 AgentContext.db_lock 是**同一把**（run_turn 里现造，两边都交进去，
     裁定 R-S2-17）：relay 在这条事件循环线程上写 conn，工具体在 to_thread 的 worker
     线程上写同一条 conn，锁不共用的话等于各锁各的。
+
+    user_id / usage（2026-12-28）：触发者 id 与这一轮的 token 用量累加器。主轮、
+    超轮收尾、lint 修复轮全经 _stream_once→_relay，usage 累在同一个 turn 上；
+    封口时 _seal 把真实用量写 messages.usage_json 并经 quota.record 落账。
     """
 
     conn: sqlite3.Connection
@@ -166,6 +175,10 @@ class _Turn:
     db_lock: threading.Lock
     message_id: int
     history: list[dict[str, str]]
+    user_id: int | None = None
+    usage: dict = field(default_factory=lambda: {
+        "input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "requests": 0,
+    })
 
 
 # --- 对外的那一个入口 ---------------------------------------------------------
@@ -195,7 +208,7 @@ async def run_turn(
     等一个不会来的结尾。所以所有出口都在这里封好口、记好日志。
     """
     actor_name = str(actor.get("name") or "")
-    can_build_wiki, message_owner_id = _turn_permissions(actor)
+    can_build_wiki, message_owner_id, allowed_plugins = _turn_permissions(actor)
     # 这一轮的**同一把**锁（裁定 R-S2-17）：_Turn 与 AgentContext 都拿它，relay、
     # hooks、工具体三方写这条共享连接之前都先持锁（各处注释见下）。
     db_lock = threading.Lock()
@@ -211,7 +224,23 @@ async def run_turn(
             db_lock=db_lock,
             message_id=_open_agent_message(conn, session_id, db_lock),
             history=[],
+            user_id=actor.get("id"),
         )
+        # 额度兜底（2026-12-28）：入口（chat POST / MCP start_task）已预检过，这里
+        # 现查一次用户行再判——兜住"预检之后、起轮之前额度被别的消耗烧穿"的竞态，
+        # 也兜住脚本/测试直接调 run_turn 的路径。用尽按 system 事件封口（与上游 429
+        # 同口径，前端标"待重试"），人话里说清找管理员提额。
+        if actor.get("id") is not None:
+            actor_row = conn.execute(
+                "SELECT * FROM users WHERE id = ?", (actor["id"],)
+            ).fetchone()
+            if actor_row is not None:
+                try:
+                    quota.check(actor_row)
+                except quota.QuotaBlocked as exc:
+                    logger.warning("额度用尽，这一轮没有开始（actor=%s）", actor_name)
+                    _fail(turn, "quota", str(exc), None, event_type=EVENT_SYSTEM)
+                    return
         # 2026-12-26（B 方案）：回合开始不再 git pull——服务器 wiki 是唯一事实源。
         # agent 经 MCP 回环接入：现签一张携带触发者身份/权限/会话的 turn token，
         # 与外部客户端同一个协议面；写工具只对这种 token 开放。
@@ -231,7 +260,7 @@ async def run_turn(
         agent, ctx = _build_agent(
             conn, session_id, actor_name, db_lock, turn.message_id,
             can_build_wiki=can_build_wiki, message_owner_id=message_owner_id, user_id=actor.get("id"),
-            mcp_servers=[server],
+            mcp_servers=[server], allowed_plugins=allowed_plugins,
         )
         turn.history = _history(conn, session_id)
         max_turns = _turn_budget(turn.history, max_turns)
@@ -384,18 +413,21 @@ def _library_state() -> str:
     return "；".join(parts)[:LIBRARY_STATE_MAX_CHARS]
 
 
-def _turn_permissions(actor: dict[str, Any]) -> tuple[bool, int | None]:
-    """从路由交来的 actor dict 取这一轮的两个快照：(can_build_wiki, message_owner_id)。
+def _turn_permissions(actor: dict[str, Any]) -> tuple[bool, int | None, tuple[str, ...] | None]:
+    """从路由交来的 actor dict 取这一轮的快照：(can_build_wiki, message_owner_id, allowed_plugins)。
 
-    缺省值 True / None 是"与迁移前一致"的口径：旧调用方（脚本、测试里直接调 run_turn）
-    的 actor dict 只有 id/name，不能因此把它们判成"没有权限"或"只看自己"。
-    判据本身不算在这里（路由按 access.can_build_wiki / access.message_owner_filter 算好），
-    runner 只做透传——同一套可见性判据全项目只留 access 一处。
+    缺省值 True / None / None 是"与迁移前一致"的口径：旧调用方（脚本、测试里直接调
+    run_turn）的 actor dict 只有 id/name，不能因此把它们判成"没有权限""只看自己"
+    或"没有插件"。判据本身不算在这里（路由按 access.can_build_wiki /
+    access.message_owner_filter / access.allowed_plugin_ids 算好），runner 只做透传——
+    同一套判据全项目只留 access 一处。
     """
     can_build_wiki = bool(actor.get("can_build_wiki", True))
     raw_owner = actor.get("message_owner_id")
     message_owner_id = None if raw_owner is None else int(raw_owner)
-    return can_build_wiki, message_owner_id
+    raw_plugins = actor.get("plugins")
+    allowed_plugins = None if raw_plugins is None else tuple(str(p) for p in raw_plugins)
+    return can_build_wiki, message_owner_id, allowed_plugins
 
 
 PERMISSION_BUILD_TEXT = (
@@ -447,7 +479,7 @@ def _build_agent(conn: sqlite3.Connection, session_id: int, actor_name: str,
                  db_lock: threading.Lock, message_id: int,
                  *, can_build_wiki: bool = True,
                  message_owner_id: int | None = None, user_id: int | None = None,
-                 mcp_servers=()):
+                 mcp_servers=(), allowed_plugins: tuple[str, ...] | None = None):
     """造 Agent 与它的 context。装配失败（模型没配好一类）也走 run_turn 的兜底。
 
     db_lock 必须是 run_turn 里造的那一把（与 _Turn 共用）：AgentContext 的
@@ -460,12 +492,21 @@ def _build_agent(conn: sqlite3.Connection, session_id: int, actor_name: str,
 
     mcp_servers（2026-12-26，B 方案）：核心 wiki 工具经 MCP 回环接入（runner 传入
     已 connect 的 server）；这里只直挂插件工具。不传就是空——旧测试裸装配不接 MCP。
+
+    allowed_plugins（2026-12-28）：触发者可见/可用的插件 id 快照，据此挑插件工具组；
+    None = 全量 PLUGIN_TOOLS（旧测试/脚本裸装配保持旧行为）。核心工具不受插件权限影响。
     """
     ctx = AgentContext(conn=conn, session_id=session_id, actor_name=actor_name,
                        message_id=message_id, db_lock=db_lock,
                        can_build_wiki=can_build_wiki,
                        message_owner_id=message_owner_id,
-                       user_id=user_id)
+                       user_id=user_id, allowed_plugins=allowed_plugins)
+    if allowed_plugins is None:
+        plugin_tools = PLUGIN_TOOLS
+    else:
+        plugin_tools = [
+            tool for pid in allowed_plugins for tool in PLUGIN_TOOLS_BY_ID.get(pid, [])
+        ]
     agent = Agent(
         name=AGENT_NAME,
         model=make_model(),
@@ -476,7 +517,7 @@ def _build_agent(conn: sqlite3.Connection, session_id: int, actor_name: str,
         # 技能是静态章程；库现状与权限是这一轮的输入——分开拼，改技能不必动代码。
         instructions=_base_instructions() + "\n\n" + _library_state() + "\n\n"
         + ANSWER_STYLE_TEXT + "\n\n" + _permission_state(can_build_wiki),
-        tools=PLUGIN_TOOLS,        # 核心工具经 mcp_servers；插件工具仍进程内直挂
+        tools=plugin_tools,        # 核心工具经 mcp_servers；插件工具按用户权限直挂
         mcp_servers=list(mcp_servers),
     )
     return agent, ctx
@@ -861,7 +902,7 @@ async def _stream_once(
 
 
 def _relay(turn: _Turn, event: Any) -> None:
-    """一个流事件 → 库里的动作。只认正文增量，其余一概放过（N3）。
+    """一个流事件 → 库里的动作。认正文增量与模型调用终态的用量，其余一概放过（N3）。
 
     放过的那些各有归属：
 
@@ -871,10 +912,23 @@ def _relay(turn: _Turn, event: Any) -> None:
     - `ResponseFunctionCallArgumentsDeltaEvent`：工具参数的增量，不是给人看的正文
       （它有 `.delta`，按属性名认就会把 `{"query": …}` 追加进回复里）。
       参数已经在 tool-call 事件的 args 里（hooks 记的），这里不重复。
-    - `ResponseCreatedEvent` / `…ContentPartAdded` / `…ItemDone` / `ResponseCompletedEvent`：
-      纯生命周期，尾读不看它们。
+    - `ResponseCreatedEvent` / `…ContentPartAdded` / `…ItemDone`：纯生命周期，尾读不看。
+
+    `ResponseCompletedEvent`（2026-12-28 起不再放过）：一次模型调用的终态。
+    llm.model_settings 开了 include_usage，上游在流末报 usage 时它带真实用量
+    （Responses 形状：input/output/total_tokens）；累加进 turn.usage，封口时落
+    messages.usage_json 与 token_usage 账本。上游没报用量只记 requests，不造假。
+    主轮/收尾/修复轮的每一次模型调用都经这里，一个累加器全覆盖。
     """
     if not isinstance(event, RawResponsesStreamEvent):
+        return
+    if isinstance(event.data, ResponseCompletedEvent):
+        turn.usage["requests"] += 1
+        usage = getattr(event.data.response, "usage", None)
+        if usage is not None:
+            turn.usage["input_tokens"] += int(getattr(usage, "input_tokens", 0) or 0)
+            turn.usage["output_tokens"] += int(getattr(usage, "output_tokens", 0) or 0)
+            turn.usage["total_tokens"] += int(getattr(usage, "total_tokens", 0) or 0)
         return
     if not isinstance(event.data, ResponseTextDeltaEvent):
         return
@@ -944,15 +998,20 @@ def _open_agent_message(conn: sqlite3.Connection, session_id: int,
 def _seal(turn: _Turn, *, truncated: int = 0, usage_json: str | None = DONE_USAGE) -> None:
     """封口：把这条 agent 行标成"跑完了"，尾读据此发 done。
 
-    usage_json 的两种取值都是有意的（见 DONE_USAGE 的注释）：
-    正常收尾写 `'{}'`（跑完了、没有用量可记），失败路径写 NULL（真没有用量）。
-    失败路径靠 truncated=1 收尾，所以尾读照样发得出 done。
+    usage_json 的取值都是有意的（见 DONE_USAGE 的注释）：正常收尾写真实用量
+    （turn.usage 有总量时）或兜底 `'{}'`；失败路径写 NULL（形状不变），但失败前
+    烧掉的 token 照样进账本。失败路径靠 truncated=1 收尾，所以尾读照样发得出 done。
 
     **封口必须是一轮的最后一次写**（裁定 R-S2-18）：done 判据一满足，Task 5 的尾读
     随时可能退出，之后再写的行它看不见了。所以 _fail 先记事件、后调这里；成功路径
     天然满足（封口之后没有写了）。持锁同 _append_text（裁定 R-S2-17）。
+
+    记账（2026-12-28）：quota.record 与封口同锁同事务；它是旁路，写不进只记日志，
+    不许拖垮封口（与 _fail 里事件旁路同口径）。
     """
     with turn.db_lock:
+        if not truncated and turn.usage["requests"] and turn.usage["total_tokens"]:
+            usage_json = json.dumps(turn.usage, ensure_ascii=False)
         turn.conn.execute(
             "UPDATE messages SET usage_json = ?, truncated = ? WHERE id = ?",
             (usage_json, truncated, turn.message_id),
@@ -961,6 +1020,16 @@ def _seal(turn: _Turn, *, truncated: int = 0, usage_json: str | None = DONE_USAG
             # 只有真跑完了才把这条会话的"最近动静"推到现在：列表排序看这一列，
             # 而这条 agent 回复不经 append_human（chat.touch 的 docstring 就是给这里写的）。
             chat_service.touch(turn.conn, turn.session_id)
+        if turn.usage["total_tokens"] > 0:
+            try:
+                quota.record(
+                    turn.conn, turn.user_id, "chat",
+                    turn.usage["input_tokens"], turn.usage["output_tokens"],
+                    turn.usage["total_tokens"],
+                    session_id=turn.session_id, message_id=turn.message_id,
+                )
+            except Exception as exc:   # noqa: BLE001 —— 记账是旁路，不许拖垮封口
+                logger.warning("token 用量没记上（message=%s）：%r", turn.message_id, exc)
         turn.conn.commit()
 
 

@@ -35,6 +35,8 @@ TABLES = (
     "ingest_jobs",
     "api_tokens",
     "site_settings",
+    "token_usage",
+    "user_plugin_denials",
     "citation_checks",
     "fts_shared",
     "upload_files",

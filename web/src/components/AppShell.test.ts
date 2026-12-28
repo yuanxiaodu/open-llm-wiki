@@ -82,3 +82,20 @@ describe("AppShell：全站唯一外壳", () => {
     expect(CSS).toContain(".log-row");
   });
 });
+
+describe("模块导航按身份 plugins 过滤（2026-12-28 按用户模块权限）", () => {
+  it("shellNavItems 收允许列表：null=全显示（未登录/旧数据兜底），否则按 id 过滤", () => {
+    expect(APPSHELL).toContain("export function shellNavItems(");
+    expect(APPSHELL).toContain("allowed: readonly string[] | null");
+    expect(APPSHELL).toContain(
+      "allowed === null ? plugins : plugins.filter((plugin) => allowed.includes(plugin.id))",
+    );
+    // 核心四模块不受这份列表影响：过滤只发生在插件项上
+    expect(APPSHELL).toContain("return [...CORE_HEAD, ...pluginItems, ...CORE_TAIL];");
+  });
+
+  it("调用处交 me?.plugins；模块可见性不掺 canBuildWiki（那是建设权限，两件事）", () => {
+    expect(APPSHELL).toContain("const nav = shellNavItems(plugins, me?.plugins ?? null);");
+    expect(APPSHELL).not.toContain("canBuildWiki");
+  });
+});

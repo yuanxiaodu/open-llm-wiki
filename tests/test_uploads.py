@@ -770,6 +770,7 @@ def test_send_with_attachment_finalizes_and_starts_a_turn(client, conn, member_l
         {
             "id": member_login.user_id, "name": "张三",
             "can_build_wiki": True, "message_owner_id": None,
+            "plugins": [],
         },
     )]
 

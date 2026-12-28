@@ -28,7 +28,8 @@ import { WikiVault } from "./pages/WikiVault.tsx";
 //   /wiki             wiki 索引           —— 要身份
 //   /wiki/versions?path=… 版本历史 + diff —— 要身份（只读）
 //   /wiki/{path...}   wiki 页面           —— 要身份（path 不带 .md）
-//   插件路由           由 /api/site 里启用的插件决定（构建期注册在 web/src/plugins.ts）
+//   插件路由           由 /api/site 启用的插件 ∩ 身份 plugins 允许列表决定
+//                      （构建期注册在 web/src/plugins.ts；被收回者深链落 catch-all 回 /）
 //   /log              改动日志            —— 仅管理员（非管理员由页面按 403 渲染人话页）
 //   /members          管理与设置          —— 要身份（非管理员由页面按 403 渲染人话）
 //   /mcp              重定向到管理模块的 MCP 接入块（/members#mcp）—— 旧链接兼容
@@ -101,11 +102,16 @@ export function App() {
     void loadSiteConfig();
   }, []);
 
+  const me = useIdentity();
   const { plugins } = useSiteConfig();
   const settled = useSiteConfigSettled();
-  const pluginRouteNodes = plugins.flatMap((plugin) =>
-    renderPluginRoutes(pluginRoutes(plugin.id)),
-  );
+  // 插件路由按身份挂载：me.plugins == null → 全挂（未登录/旧数据；AuthOnly 自会踢登录），
+  // 否则只挂允许 id 的路由。按用户的列表走身份 payload（登录是 SPA navigate，不整页刷新），
+  // 不走 /api/site——site.ts 是一次性缓存，拿不到按用户收回后的名单。
+  const allowedPlugins = me?.plugins ?? null;
+  const pluginRouteNodes = plugins
+    .filter((plugin) => allowedPlugins === null || allowedPlugins.includes(plugin.id))
+    .flatMap((plugin) => renderPluginRoutes(pluginRoutes(plugin.id)));
 
   return (
     <BrowserRouter>

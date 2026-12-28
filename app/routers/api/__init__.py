@@ -6,9 +6,10 @@ Task 9 之后这是全站唯一的一组路由：旧 HTML 面（app/routers/{pub
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from . import admin, auth, chat, ingest, members, search, site, tokens, uploads, wiki
+from ...deps import make_plugin_guard
 from ...plugins import get_plugins
 
 router = APIRouter()
@@ -36,6 +37,11 @@ router.include_router(tokens.router)
 # include_in_schema=False 是有意的：插件路由不属于核心 OpenAPI 契约，这样 fork
 # 启用插件后不需要重新生成/提交不同的 web/openapi.json，升级 upstream 时不会在
 # 生成文件上反复冲突。插件自己的前端类型是手写的（或由插件自行生成）。
+# 模块权限闸（2026-12-28）：挂载时给每个插件的全部路由注入按用户的守卫
+# （deps.make_plugin_guard）——被收回的用户一律 403，管理员恒过，插件代码不改。
 for _plugin in get_plugins():
+    _plugin_guard = Depends(make_plugin_guard(_plugin.id))
     for _plugin_router in _plugin.routers():
-        router.include_router(_plugin_router, include_in_schema=False)
+        router.include_router(
+            _plugin_router, include_in_schema=False, dependencies=[_plugin_guard],
+        )

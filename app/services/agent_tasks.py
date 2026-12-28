@@ -21,7 +21,7 @@ import logging
 import sqlite3
 
 from ..db import connect
-from . import chat as chat_service
+from . import access, chat as chat_service, quota
 
 logger = logging.getLogger("openllmwiki.mcp.tasks")
 
@@ -50,6 +50,17 @@ async def _start_on_loop(identity, instruction: str, task_id: int | None) -> dic
 
     conn = connect()
     try:
+        # 额度闸（2026-12-28）：与网页 POST messages 同口径，排在**建会话之前**——
+        # 用尽的成员连任务会话都不建。身份 = token 所属用户；现查用户行判
+        # （别拿 token 签发时的旧快照）。
+        user_row = conn.execute(
+            "SELECT * FROM users WHERE id = ?", (identity.user_id,)
+        ).fetchone()
+        if user_row is not None:
+            try:
+                quota.check(user_row)
+            except quota.QuotaBlocked as exc:
+                raise TaskError(str(exc)) from exc
         if task_id is not None:
             row = chat_service.session_row(conn, int(task_id))
             if row is None or row["origin"] != "mcp":
@@ -87,6 +98,7 @@ async def _start_on_loop(identity, instruction: str, task_id: int | None) -> dic
             "id": identity.user_id, "name": identity.name,
             "can_build_wiki": identity.can_build,
             "message_owner_id": identity.message_owner_id,
+            "plugins": access.allowed_plugin_ids(conn, user_row) if user_row is not None else None,
         }
         run_conn = connect()
         chat_router.RUNNING.add(sid)

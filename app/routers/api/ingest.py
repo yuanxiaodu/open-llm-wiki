@@ -23,6 +23,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ...deps import Conn, RequiredUser, RequiredWikiBuilder
+from ...services import quota
 from ...services import access, document_ingest, web_ingest, web_search
 
 router = APIRouter()
@@ -88,6 +89,8 @@ def ingest_document(body: IngestDocumentBody, conn: sqlite3.Connection = Conn,
         return document_ingest.start_job(
             conn, body.upload_id, user["id"], title=body.title,
         )
+    except quota.QuotaBlocked as exc:
+        raise HTTPException(403, str(exc)) from exc
     except document_ingest.DocumentIngestError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -133,7 +136,10 @@ def _require_job_owner(conn, job_id: int, user):
 @router.post("/api/ingest/jobs/{job_id}/retry")
 def retry_ingest_job(job_id: int, conn: sqlite3.Connection = Conn, user=RequiredWikiBuilder):
     _require_job_owner(conn, job_id, user)
-    return document_ingest.retry_job(conn, job_id)
+    try:
+        return document_ingest.retry_job(conn, job_id)
+    except quota.QuotaBlocked as exc:
+        raise HTTPException(403, str(exc)) from exc
 
 
 @router.get("/api/ingest/jobs/{job_id}/candidates")

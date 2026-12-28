@@ -7,7 +7,7 @@ import { useSiteName } from "../site.ts";
 // 登录页：手机号 + 密码 → POST /api/login（JSON，裁定 R11）。
 // 后端 app/routers/api/auth.py 给的是 {"error": 人话}（400），失败就直接把
 // 这句话摆进红色横幅——不在前端做任何翻译或术语包装。
-// 成功：{id,name,role,can_build_wiki} 存 sessionStorage，跳 /。
+// 成功：{id,name,role,can_build_wiki,plugins,token_quota,tokens_used} 存 sessionStorage，跳 /。
 //
 // 已经有身份时（cookie 还活着、tab 没关，人却又回到了 /login）给一条捷径直接进对话
 // （裁定 R-S3-6）：守卫本来就会把已登录页面放行，让人再填一遍手机号密码是白折腾。
@@ -19,6 +19,10 @@ interface LoginResponse {
   name: string;
   role: string;
   can_build_wiki: boolean;
+  /** 以下三个键旧后端可能没有，兜底口径与 normalizeIdentity 一致。 */
+  plugins?: string[] | null;
+  token_quota?: number | null;
+  tokens_used?: number;
 }
 
 export function Login() {
@@ -44,6 +48,11 @@ export function Login() {
         name: me.name,
         role: me.role,
         can_build_wiki: me.can_build_wiki !== false,
+        // 登录是 SPA navigate（不整页刷新），按用户的插件列表与额度只能随身份 payload
+        // 进来；缺键兜底与 normalizeIdentity 同口径（null=不限/无限，0=没用过）。
+        plugins: Array.isArray(me.plugins) ? me.plugins : null,
+        token_quota: typeof me.token_quota === "number" ? me.token_quota : null,
+        tokens_used: typeof me.tokens_used === "number" ? me.tokens_used : 0,
       });
       navigate("/", { replace: true });
     } catch (err) {

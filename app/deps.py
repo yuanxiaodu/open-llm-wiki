@@ -97,3 +97,22 @@ def require_wiki_builder(user=Depends(require_user)):
 RequiredUser = Depends(require_user)
 RequiredAdmin = Depends(require_admin)
 RequiredWikiBuilder = Depends(require_wiki_builder)
+
+
+def make_plugin_guard(plugin_id: str):
+    """按用户的插件模块闸（2026-12-28）：工厂返回一个依赖，挂载时注入该插件的全部路由。
+
+    在核心挂载点（app/routers/api/__init__.py）统一注入，插件自身代码不改：
+    未登录 401（与全站同口径）；登录了但被收回这个模块 → 403 人话；管理员恒过。
+    身份走 current_user_bearer：网页 session 与 Bearer API token 同一套判据。
+    conn 与 current_user_bearer 共用同一个 get_conn 依赖实例（FastAPI 请求内缓存）。
+    """
+
+    def guard(conn: sqlite3.Connection = Conn, user=Depends(current_user_bearer)):
+        if user is None:
+            raise NeedsLogin()
+        if not access.can_use_plugin(conn, user, plugin_id):
+            raise HTTPException(403, "当前账号没有开通这个模块，找管理员开通")
+        return user
+
+    return guard

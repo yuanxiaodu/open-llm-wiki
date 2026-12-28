@@ -42,24 +42,19 @@ def login(body: LoginBody, request: Request, conn: sqlite3.Connection = Conn):
     if not ok:
         raise HTTPException(status_code=400, detail=payload)
     auth.login(request, payload["id"])
-    return {
-        "id": payload["id"],
-        "name": payload["name"],
-        "role": payload["role"],
-        "can_build_wiki": payload["can_build_wiki"],
-    }
+    return payload
 
 
 @router.get("/api/me")
-def me(user=RequiredUser):
+def me(user=RequiredUser, conn: sqlite3.Connection = Conn):
     """用服务端 session cookie 恢复当前身份。
 
     前端把身份放在 sessionStorage（每个标签页一份）；新标签页打开 /wiki 时
     sessionStorage 是空的，但 cookie 还在——这里让新标签页把 cookie 换成
-    {id,name,role,can_build_wiki}，而不是误判成未登录。前端每次整页加载也会来刷一次，
-    管理员改了权限之后不用重新登录。
+    完整身份形状（含 plugins/token_quota/tokens_used），而不是误判成未登录。前端每次
+    整页加载也会来刷一次，管理员改了权限/额度/模块之后不用重新登录。
     """
-    return access.identity_payload(user)
+    return access.identity_payload(user, conn)
 
 
 @router.post("/api/logout")
@@ -89,12 +84,7 @@ def register(body: RegisterBody, request: Request, conn: sqlite3.Connection = Co
     if not ok:
         raise HTTPException(status_code=400, detail=payload)
     auth.login(request, payload["id"])
-    return {
-        "id": payload["id"],
-        "name": payload["name"],
-        "role": payload["role"],
-        "can_build_wiki": payload["can_build_wiki"],
-    }
+    return {key: value for key, value in payload.items() if key != "reset"}
 
 
 @router.get("/healthz")

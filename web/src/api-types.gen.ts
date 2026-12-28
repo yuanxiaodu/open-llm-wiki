@@ -276,8 +276,8 @@ export interface paths {
      *
      * 前端把身份放在 sessionStorage（每个标签页一份）；新标签页打开 /wiki 时
      * sessionStorage 是空的，但 cookie 还在——这里让新标签页把 cookie 换成
-     * {id,name,role,can_build_wiki}，而不是误判成未登录。前端每次整页加载也会来刷一次，
-     * 管理员改了权限之后不用重新登录。
+     * 完整身份形状（含 plugins/token_quota/tokens_used），而不是误判成未登录。前端每次
+     * 整页加载也会来刷一次，管理员改了权限/额度/模块之后不用重新登录。
      */
     get: operations["me_api_me_get"];
   };
@@ -302,6 +302,25 @@ export interface paths {
      */
     patch: operations["set_permissions_api_members__user_id__permissions_patch"];
   };
+  "/api/members/{user_id}/plugins": {
+    /**
+     * Set Plugins
+     * @description 整组替换成员的插件拒绝列表：空列表=全部可见（默认开放）。
+     *
+     * 管理员恒有全部模块，不允许被收回；未知插件 id 400（只认当前启用的插件）。
+     */
+    patch: operations["set_plugins_api_members__user_id__plugins_patch"];
+  };
+  "/api/members/{user_id}/quota": {
+    /**
+     * Set Quota
+     * @description 设置成员的 token 额度：null=无限，否则不小于 0 的整数。
+     *
+     * 管理员恒无限，不允许被改（与 permissions 同口径）；额度低于已用时立即生效
+     * （下一入口即拦），已用不清零——清零是另一条显式动作（usage/reset）。
+     */
+    patch: operations["set_quota_api_members__user_id__quota_patch"];
+  };
   "/api/members/{user_id}/remove": {
     /** Remove */
     post: operations["remove_api_members__user_id__remove_post"];
@@ -313,6 +332,13 @@ export interface paths {
   "/api/members/{user_id}/reset-login": {
     /** Reset Login */
     post: operations["reset_login_api_members__user_id__reset_login_post"];
+  };
+  "/api/members/{user_id}/usage/reset": {
+    /**
+     * Reset Usage
+     * @description 用量清零：账本插一条负调整行（历史保留、SUM 不变式不破），累计归零。
+     */
+    post: operations["reset_usage_api_members__user_id__usage_reset_post"];
   };
   "/api/register": {
     /** Register */
@@ -613,6 +639,25 @@ export interface components {
     PermissionBody: {
       /** Can Build Wiki */
       can_build_wiki: boolean;
+    };
+    /**
+     * PluginsBody
+     * @description 插件模块拒绝列表（2026-12-28）：整组替换；空列表=全部可见。
+     */
+    PluginsBody: {
+      /**
+       * Denied Plugins
+       * @default []
+       */
+      denied_plugins?: string[];
+    };
+    /**
+     * QuotaBody
+     * @description token 额度（2026-12-28）：null=无限，否则不小于 0 的整数（token 数）。
+     */
+    QuotaBody: {
+      /** Token Quota */
+      token_quota?: number | null;
     };
     /** RegisterBody */
     RegisterBody: {
@@ -1380,8 +1425,8 @@ export interface operations {
    *
    * 前端把身份放在 sessionStorage（每个标签页一份）；新标签页打开 /wiki 时
    * sessionStorage 是空的，但 cookie 还在——这里让新标签页把 cookie 换成
-   * {id,name,role,can_build_wiki}，而不是误判成未登录。前端每次整页加载也会来刷一次，
-   * 管理员改了权限之后不用重新登录。
+   * 完整身份形状（含 plugins/token_quota/tokens_used），而不是误判成未登录。前端每次
+   * 整页加载也会来刷一次，管理员改了权限/额度/模块之后不用重新登录。
    */
   me_api_me_get: {
     responses: {
@@ -1480,6 +1525,71 @@ export interface operations {
       };
     };
   };
+  /**
+   * Set Plugins
+   * @description 整组替换成员的插件拒绝列表：空列表=全部可见（默认开放）。
+   *
+   * 管理员恒有全部模块，不允许被收回；未知插件 id 400（只认当前启用的插件）。
+   */
+  set_plugins_api_members__user_id__plugins_patch: {
+    parameters: {
+      path: {
+        user_id: number;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PluginsBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Set Quota
+   * @description 设置成员的 token 额度：null=无限，否则不小于 0 的整数。
+   *
+   * 管理员恒无限，不允许被改（与 permissions 同口径）；额度低于已用时立即生效
+   * （下一入口即拦），已用不清零——清零是另一条显式动作（usage/reset）。
+   */
+  set_quota_api_members__user_id__quota_patch: {
+    parameters: {
+      path: {
+        user_id: number;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["QuotaBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   /** Remove */
   remove_api_members__user_id__remove_post: {
     parameters: {
@@ -1531,6 +1641,31 @@ export interface operations {
   };
   /** Reset Login */
   reset_login_api_members__user_id__reset_login_post: {
+    parameters: {
+      path: {
+        user_id: number;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Reset Usage
+   * @description 用量清零：账本插一条负调整行（历史保留、SUM 不变式不破），累计归零。
+   */
+  reset_usage_api_members__user_id__usage_reset_post: {
     parameters: {
       path: {
         user_id: number;

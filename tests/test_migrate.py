@@ -33,6 +33,9 @@ def test_migration_shape(client):
         "SELECT value FROM site_settings WHERE key = 'chat_visibility'"
     ).fetchone()
     assert row is not None and row["value"] == "all"
+    # 0015：按用户 token 额度（默认 100M/0）+ 账本 + 插件拒绝列表。
+    assert {"token_quota", "tokens_used"} <= cols
+    assert {"token_usage", "user_plugin_denials"} <= names
     conn.close()
 
 
@@ -147,6 +150,12 @@ def test_migration_carries_a_populated_legacy_db(tmp_path, monkeypatch):
             for r in conn.execute("SELECT id, can_build_wiki FROM users")
         }
         assert builders == {1: 1, 2: 1}, builders
+        # 0015 的存量用户默认 100M 额度、0 已用（管理员的无限由角色判，不在列上）。
+        quotas = {
+            r["id"]: (r["token_quota"], r["tokens_used"])
+            for r in conn.execute("SELECT id, token_quota, tokens_used FROM users")
+        }
+        assert quotas == {1: (100_000_000, 0), 2: (100_000_000, 0)}, quotas
         visibility = conn.execute(
             "SELECT value FROM site_settings WHERE key = 'chat_visibility'"
         ).fetchone()

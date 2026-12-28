@@ -41,6 +41,7 @@ from fastapi import UploadFile
 
 from ..config import settings
 from ..db import utcnow
+from . import quota
 
 logger = logging.getLogger(__name__)
 
@@ -167,7 +168,17 @@ def finalize_upload(conn: sqlite3.Connection, upload_id: int) -> dict:
             "parse_report": None, "chars": 0, "note": "原件不在了，解析不了",
         }
 
-    text, report = extract(path)
+    # 视觉用量汇（2026-12-28）：extract 里的视觉调用（独立图片 + media 的文档内嵌图）
+    # 把 usage note 进汇，这里聚合成一笔按 upload_files.user_id 落账。media 的线程池
+    # 用 copy_context 把汇传进工作线程。解析炸了也先落账（finally）——烧掉的 token 不因
+    # 解析失败漏计；调用方负责 commit（chat._finalize_attachments 逐个提交）。
+    with quota.collecting() as sink:
+        try:
+            text, report = extract(path)
+        finally:
+            quota.record_sink(
+                conn, row["user_id"], "vision", sink, message_id=row["message_id"],
+            )
     parsed_text_path = _write_parsed_text(path, text) if text else None
     suffix = path.suffix.lower()
     if parsed_text_path:

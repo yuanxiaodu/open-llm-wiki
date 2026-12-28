@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import io
 import logging
@@ -122,8 +123,18 @@ class ImageDescriptions:
         if not self._jobs:
             return []
         results: list[tuple[str, str]] = []
+        # token 用量汇要传进工作线程（2026-12-28）：contextvar 不自动跨线程，
+        # ThreadPoolExecutor 的 worker 各拿一份空上下文——不 copy_context 包一层，
+        # 内嵌图的视觉用量就漏计。**每个任务各拷一份**（在提交线程上拷）：同一个
+        # Context 对象不允许多线程同时进入（RuntimeError），而拷贝们共享同一个汇
+        # list，append 在 GIL 下原子，4 线程共用安全。按提交顺序取结果，正文不乱。
         with ThreadPoolExecutor(max_workers=IMAGE_DESC_WORKERS) as pool:
-            for label, text in pool.map(self._describe_one, self._jobs):
+            futures = [
+                pool.submit(contextvars.copy_context().run, self._describe_one, job)
+                for job in self._jobs
+            ]
+            for future in futures:
+                label, text = future.result()
                 if text is None:
                     self.failed += 1
                 else:

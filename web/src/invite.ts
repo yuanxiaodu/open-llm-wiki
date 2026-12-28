@@ -32,6 +32,12 @@ export interface RegisterResponse {
   role: string;
   /** 建设 wiki 的权限（重设链接走进来时是既有账号的值）；旧后端缺省按 true。 */
   can_build_wiki: boolean;
+  /** 可见插件 id 列表；旧后端缺这个键时按 null（不限）兜底。 */
+  plugins?: string[] | null;
+  /** Token 额度；null=无限；旧后端缺省按 null。 */
+  token_quota?: number | null;
+  /** 终身累计已用 token；旧后端缺省按 0。 */
+  tokens_used?: number;
 }
 
 /** 一套表单文案。isReset 留着给页面做别的分支（例如成功后的去向）。 */

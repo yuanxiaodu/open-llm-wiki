@@ -73,6 +73,20 @@ def _sse_chunk(delta: dict, finish: str | None = None) -> dict:
     }
 
 
+def _usage_chunk(prompt: int, completion: int, total: int) -> dict:
+    """stream_options.include_usage 的末尾 chunk：choices 为空、usage 单独一条。
+
+    这是 OpenAI 兼容端的真形状（DeepSeek 同口径）：SDK 的流处理器把它收进
+    ResponseCompletedEvent.response.usage，runner._relay 据此累加。
+    """
+    return {
+        "id": "c1", "object": "chat.completion.chunk", "created": 1, "model": "mock",
+        "choices": [],
+        "usage": {"prompt_tokens": prompt, "completion_tokens": completion,
+                  "total_tokens": total},
+    }
+
+
 class Handler:
     """mock 服务器的状态与剧本。每个测试自己 reset()，别互相串。"""
 
@@ -87,12 +101,15 @@ class Handler:
     wrap_up = "tool"            # always_tool 模式下，收尾那一次（请求里没 tools）返什么：
                                 # "tool" 再要一次工具（= 收尾失败）、"text" 返人话、"quota" 返 429
     quota_status = 429          # "quota" 模式回哪个状态码：429（速率/日额度）或 402（余额不足）
+    usage: tuple | None = None  # 非 None 时每条 SSE 流末尾带 usage chunk（prompt, completion, total）
+    fail_after: int | None = None  # 第 N 个请求之后一律 500（演"跑了一半上游炸了"）
     requests: list[dict] = []
 
     @classmethod
     def reset(cls, mode: str = "ok", tool_name: str = "list_wiki", tool_args: dict | None = None,
               tool_args_raw: str | None = None, parallel_calls: int = 0, wrap_up: str = "tool",
-              quota_status: int = 429):
+              quota_status: int = 429, usage: tuple | None = None,
+              fail_after: int | None = None):
         cls.mode = mode
         cls.tool_name = tool_name
         cls.tool_args = tool_args or {}
@@ -100,6 +117,8 @@ class Handler:
         cls.parallel_calls = parallel_calls
         cls.wrap_up = wrap_up
         cls.quota_status = quota_status
+        cls.usage = usage
+        cls.fail_after = fail_after
         cls.requests = []
 
     @classmethod
@@ -150,6 +169,8 @@ def _make_handler(state: type[Handler]):
         def _text_chunks(self, pieces: list[str]):
             out = [_sse_chunk({"role": "assistant", "content": p}) for p in pieces]
             out.append(_sse_chunk({}, finish="stop"))
+            if state.usage is not None:
+                out.append(_usage_chunk(*state.usage))
             return out
 
         def do_POST(self):
@@ -157,6 +178,8 @@ def _make_handler(state: type[Handler]):
             body = json.loads(self.rfile.read(length) or b"{}")
             state.requests.append(body)
             turn = len(state.requests)
+            if state.fail_after is not None and turn > state.fail_after:
+                return self._json(500, {"error": {"message": "kaput", "type": "server_error"}})
             if state.mode == "quota":
                 return self._json(state.quota_status, QUOTA_BODY)
             if state.mode == "boom":
@@ -199,10 +222,13 @@ def _make_handler(state: type[Handler]):
                 ])
             if turn == 1:
                 # 真模型常见的形状：先说一句"我去查"，再要工具，这一轮不给 finish=stop
-                return self._sse(
+                chunks = (
                     [_sse_chunk({"role": "assistant", "content": p}) for p in TURN1_TEXT]
                     + self._tool_call_chunks("call_1")
                 )
+                if state.usage is not None:
+                    chunks.append(_usage_chunk(*state.usage))
+                return self._sse(chunks)
             return self._sse(self._text_chunks(TURN2_TEXT))
 
     return _Handler
@@ -439,6 +465,96 @@ def test_a_full_turn_streams_text_into_the_agent_message(fresh_db, mock_openai):
     # 必须严格大于开局摁下去的旧值，删掉 _seal 里的 touch 这条就红
     session = _read("SELECT last_message_at FROM chat_sessions WHERE id = ?", (sid,))
     assert session[0]["last_message_at"] > stale, "封口没把 last_message_at 推到现在"
+
+
+# --- 2026-12-28：token 用量计量（include_usage → usage_json → 账本） --------------
+
+
+def test_usage_is_metered_into_usage_json_and_the_ledger(fresh_db, mock_openai):
+    """上游报了用量：封口写真实 usage_json，账本落一行，用户累计自增。"""
+    sid = fresh_db["session_id"]
+    mock_openai.reset(mode="text_only", usage=(100, 50, 150))
+
+    writer = connect()
+    try:
+        _run(runner.run_turn(writer, sid, {"id": fresh_db["user_id"], "name": "张三"}))
+    finally:
+        writer.close()
+
+    row = _agent_row(sid)
+    assert row["truncated"] == 0
+    assert json.loads(row["usage_json"]) == {
+        "input_tokens": 100, "output_tokens": 50, "total_tokens": 150, "requests": 1,
+    }
+    # 线格式：stream_options.include_usage 真发过去了（不显式开，非官方 client 默认不发）
+    assert mock_openai.requests[0]["stream_options"] == {"include_usage": True}
+
+    ledger = _read("SELECT * FROM token_usage WHERE user_id = ?", (fresh_db["user_id"],))
+    assert len(ledger) == 1
+    assert ledger[0]["kind"] == "chat"
+    assert (ledger[0]["input_tokens"], ledger[0]["output_tokens"],
+            ledger[0]["total_tokens"]) == (100, 50, 150)
+    assert ledger[0]["session_id"] == sid
+    assert ledger[0]["message_id"] == row["id"]
+    used = _read("SELECT tokens_used FROM users WHERE id = ?", (fresh_db["user_id"],))
+    assert used[0]["tokens_used"] == 150
+
+
+def test_multi_call_turn_sums_usage_across_model_calls(fresh_db, mock_openai):
+    """一轮里多次模型调用（工具前一次、工具后一次）：用量累加，不是只记最后一次。"""
+    sid = fresh_db["session_id"]
+    mock_openai.reset(usage=(10, 5, 15))   # ok 模式：第一轮文本+工具，第二轮文本
+
+    writer = connect()
+    try:
+        _run(runner.run_turn(writer, sid, {"id": fresh_db["user_id"], "name": "张三"}))
+    finally:
+        writer.close()
+
+    assert len(mock_openai.requests) == 2
+    row = _agent_row(sid)
+    assert json.loads(row["usage_json"]) == {
+        "input_tokens": 20, "output_tokens": 10, "total_tokens": 30, "requests": 2,
+    }
+    used = _read("SELECT tokens_used FROM users WHERE id = ?", (fresh_db["user_id"],))
+    assert used[0]["tokens_used"] == 30
+
+
+def test_failed_turn_still_records_the_tokens_it_burned(fresh_db, mock_openai):
+    """失败封口 usage_json 保持 NULL（形状不变），但失败前烧掉的 token 照样进账本。"""
+    sid = fresh_db["session_id"]
+    mock_openai.reset(usage=(10, 5, 15), fail_after=1)  # 第一轮带用量成功，第二轮 500
+
+    writer = connect()
+    try:
+        _run(runner.run_turn(writer, sid, {"id": fresh_db["user_id"], "name": "张三"}))
+    finally:
+        writer.close()
+
+    row = _agent_row(sid)
+    assert row["truncated"] == 1
+    assert row["usage_json"] is None
+    ledger = _read("SELECT * FROM token_usage WHERE user_id = ?", (fresh_db["user_id"],))
+    assert len(ledger) == 1 and ledger[0]["total_tokens"] == 15
+    used = _read("SELECT tokens_used FROM users WHERE id = ?", (fresh_db["user_id"],))
+    assert used[0]["tokens_used"] == 15
+
+
+def test_turn_without_upstream_usage_keeps_the_empty_marker(fresh_db, mock_openai):
+    """上游没报用量：usage_json 仍是 '{}'（跑完的记号），账本不落 0 用量的噪声行。"""
+    sid = fresh_db["session_id"]
+    mock_openai.reset(mode="text_only")   # 不带 usage chunk
+
+    writer = connect()
+    try:
+        _run(runner.run_turn(writer, sid, {"id": fresh_db["user_id"], "name": "张三"}))
+    finally:
+        writer.close()
+
+    row = _agent_row(sid)
+    assert row["truncated"] == 0
+    assert json.loads(row["usage_json"]) == {}
+    assert _read("SELECT COUNT(*) AS n FROM token_usage")[0]["n"] == 0
 
 
 def test_a_full_turn_records_exactly_one_tool_call_and_one_tool_result(fresh_db, mock_openai):

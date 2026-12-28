@@ -73,9 +73,20 @@ const CORE_TAIL: ShellNavItem[] = [
   { key: "members", to: "/members", label: "管理", short: "管", admin: true, match: (p) => p.startsWith("/members") },
 ];
 
-/** 核心导航 + /api/site 里启用的插件 nav。插件排在 wiki 之后、管理员入口之前。 */
-export function shellNavItems(plugins: readonly PluginNav[]): ShellNavItem[] {
-  const pluginItems: ShellNavItem[] = plugins
+/** 核心导航 + /api/site 里启用的插件 nav，按身份的插件允许列表过滤。
+ * 插件排在 wiki 之后、管理员入口之前。
+ *
+ * allowed 就是 me.plugins：null=不限（未登录 / 旧 sessionStorage 数据兜底），全显示；
+ * 否则只留 id 在列表里的插件。核心四模块不受这份列表影响；模块可见性与建设权限
+ * （can_build_wiki）是两件事，这里不掺后者。
+ */
+export function shellNavItems(
+  plugins: readonly PluginNav[],
+  allowed: readonly string[] | null,
+): ShellNavItem[] {
+  const visible =
+    allowed === null ? plugins : plugins.filter((plugin) => allowed.includes(plugin.id));
+  const pluginItems: ShellNavItem[] = visible
     .map((plugin) => ({
       key: plugin.nav.key,
       to: plugin.nav.to,
@@ -84,8 +95,8 @@ export function shellNavItems(plugins: readonly PluginNav[]): ShellNavItem[] {
       match: (p: string) => p === plugin.nav.to || p.startsWith(plugin.nav.to + "/"),
     }))
     .sort((a, b) => {
-      const orderA = plugins.find((item) => item.nav.key === a.key)?.nav.order ?? 100;
-      const orderB = plugins.find((item) => item.nav.key === b.key)?.nav.order ?? 100;
+      const orderA = visible.find((item) => item.nav.key === a.key)?.nav.order ?? 100;
+      const orderB = visible.find((item) => item.nav.key === b.key)?.nav.order ?? 100;
       return orderA - orderB;
     });
   return [...CORE_HEAD, ...pluginItems, ...CORE_TAIL];
@@ -119,7 +130,8 @@ export function AppShell({ sidebar, topbar, mainClassName, children }: AppShellP
   const { plugins } = useSiteConfig();
   // 品牌字是部署期配置（SITE_NAME），后端 /api/site 给；这里不写死站名。
   const siteName = useSiteName();
-  const nav = shellNavItems(plugins);
+  // 按用户的插件列表过滤导航：me.plugins == null → 全显示（未登录/旧数据兜底）。
+  const nav = shellNavItems(plugins, me?.plugins ?? null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const asideRef = useRef<HTMLElement>(null);
   const menuRef = useRef<HTMLButtonElement>(null);

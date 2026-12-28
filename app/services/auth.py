@@ -150,7 +150,7 @@ def try_login(conn: sqlite3.Connection, phone: str, password: str) -> tuple[bool
 
     throttle.register_success(normalized)
     from . import access  # 局部导入：access 只依赖 site_settings，这里避免 import 期成环
-    return True, access.identity_payload(user)
+    return True, access.identity_payload(user, conn)
 
 
 def invite_state(conn: sqlite3.Connection, token: str) -> tuple[dict | None, str | None]:
@@ -294,7 +294,7 @@ def register_with_invite(
             (hash_password(password), now, clash["id"]),
         )
         from . import access
-        payload = access.identity_payload(clash)
+        payload = access.identity_payload(clash, conn)
         payload["reset"] = True
         return True, payload
 
@@ -315,10 +315,12 @@ def register_with_invite(
         # 并发同一手机号：两个不同的邀请各自抢到了自己的名额，后插的那个人撞
         # users.phone UNIQUE。翻成人话 400；请求事务回滚时它的邀请占位也一起回滚。
         return False, PHONE_TAKEN_TEXT
-    return True, {
-        "id": int(cur.lastrowid), "name": invite["name"], "role": "member",
-        "can_build_wiki": True, "reset": False,
-    }
+    from . import access
+    payload = access.identity_payload(
+        {"id": int(cur.lastrowid), "name": invite["name"], "role": "member"}, conn,
+    )
+    payload["reset"] = False
+    return True, payload
 
 
 # --- 成员管理（Task 9 从旧 routers/admin.py 下沉，语义原样保留） ----------------

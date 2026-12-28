@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { ApiError, apiGet, apiPatch, apiPost, apiPostForm, errText } from "../api.ts";
 import { useIdentity } from "../useIdentity.ts";
+import { useSiteConfig } from "../site.ts";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { Tabs } from "../components/Tabs.tsx";
@@ -12,9 +13,13 @@ import {
   MEMBER_NAME_MAX,
   buildPeopleRows,
   canRemove,
+  formatTokens,
   inviteUrl,
   normalizeMembers,
   normalizeSiteSettings,
+  quotaFromInput,
+  quotaLabel,
+  toggleDenied,
   validMemberName,
 } from "../members.ts";
 import type { ChatVisibility, Invite, Member, MembersData, SiteSettings } from "../members.ts";
@@ -40,11 +45,18 @@ import type { ChatVisibility, Invite, Member, MembersData, SiteSettings } from "
 // 复制走 clipboard.ts（HTTP 非安全上下文回退 execCommand）。
 //
 // 改名与新建邀请用 **FormData**（后端收 Form(...)）；权限与站点设置是 JSON PATCH。
+//
+// 2026-12-28 人员表新增两列：**Token 额度**（已用/额度 + 「调整」弹窗，以百万 token
+// 为单位；「用量清零」在操作列，确认弹窗后 POST usage/reset）与**模块**（站点启用的
+// 每个插件一颗 checkbox，整组 denied 列表 PATCH）。管理员行额度恒「无限」、模块
+// 「全部模块」不可改；停用行两列都是「—」；站点没启用插件时模块列整列「—」。
 
 type ModalState =
   | { kind: "rename"; member: Member }
   | { kind: "remove"; member: Member }
   | { kind: "reset"; member: Member }
+  | { kind: "quota"; member: Member }
+  | { kind: "usage"; member: Member }
   | { kind: "revoke"; invite: Invite };
 
 interface TokenPanel {
@@ -81,10 +93,27 @@ function withPermission(
   };
 }
 
+/** 成员列表里把某个人的 denied_plugins 换成 denied（乐观更新与失败回滚共用）。 */
+function withDeniedPlugins(
+  data: MembersData | null,
+  id: number,
+  denied: string[],
+): MembersData | null {
+  if (data === null) return null;
+  return {
+    ...data,
+    users: data.users.map((member) =>
+      member.id === id ? { ...member, denied_plugins: denied } : member,
+    ),
+  };
+}
+
 export function MembersPage() {
   const me = useIdentity();
   const meId = me?.id ?? null;
   const { hash } = useLocation();
+  // 模块列的 checkbox 名单来自站点配置（启用的插件）；按用户收回的名单在成员行上。
+  const { plugins: sitePlugins } = useSiteConfig();
 
   const [data, setData] = useState<MembersData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -103,6 +132,13 @@ export function MembersPage() {
 
   /** 正在提交权限开关的那个成员 id：一颗开关一趟，避免连点打成两趟。 */
   const [permissionBusy, setPermissionBusy] = useState<number | null>(null);
+
+  /** 正在提交模块 checkbox 的那个成员 id：单飞闸，与 permissionBusy 同一条纪律。 */
+  const [pluginBusy, setPluginBusy] = useState<number | null>(null);
+
+  /** 额度弹窗：以百万 token 为单位的输入 + 「无限额度」勾选（勾选时禁用输入）。 */
+  const [quotaValue, setQuotaValue] = useState("");
+  const [quotaUnlimited, setQuotaUnlimited] = useState(false);
 
   const [inviteName, setInviteName] = useState("");
   const [creating, setCreating] = useState(false);
@@ -210,6 +246,20 @@ export function MembersPage() {
     setModal({ kind: "revoke", invite });
   }
 
+  function openQuota(member: Member) {
+    rememberFocus();
+    setModalError("");
+    setQuotaUnlimited(member.token_quota === null);
+    setQuotaValue(member.token_quota === null ? "" : String(member.token_quota / 1_000_000));
+    setModal({ kind: "quota", member });
+  }
+
+  function openUsage(member: Member) {
+    rememberFocus();
+    setModalError("");
+    setModal({ kind: "usage", member });
+  }
+
   function closeModal() {
     if (busy) return;
     setModal(null);
@@ -248,6 +298,26 @@ export function MembersPage() {
           link: inviteUrl(originOf(), got.token),
         });
         await reloadAfter("重置链接已生成，只显示这一次。");
+      } else if (modal.kind === "quota") {
+        // 勾选「无限额度」提交 null；否则把百万单位的输入折算成 token 整数。
+        // null 有两种来源：勾选无限（合法）与输入不合法（要拦）——只拦后者。
+        const quota = quotaUnlimited ? null : quotaFromInput(quotaValue);
+        if (!quotaUnlimited && quota === null) {
+          setModalError("额度要填 0 或正数（单位：百万 token）");
+          return;
+        }
+        await apiPatch<{ ok: boolean; token_quota: number | null }>(
+          `/api/members/${modal.member.id}/quota`,
+          { token_quota: quota },
+        );
+        setModal(null);
+        restoreFocus();
+        await reloadAfter("Token 额度已调整。");
+      } else if (modal.kind === "usage") {
+        await apiPost<{ ok: boolean }>(`/api/members/${modal.member.id}/usage/reset`);
+        setModal(null);
+        restoreFocus();
+        await reloadAfter("用量已清零，重新累计。");
       } else {
         await apiPost<{ ok: boolean }>(`/api/members/invites/${modal.invite.id}/revoke`);
         setModal(null);
@@ -307,6 +377,37 @@ export function MembersPage() {
       setNotice({ level: "err", text: errText(e, "权限没改成") });
     } finally {
       setPermissionBusy(null);
+    }
+  }
+
+  /**
+   * 成员模块 checkbox。先乐观改（checkbox 必须跟手），失败回滚并挂横幅——
+   * 与 togglePermission 同一套范式。PATCH 交整组 denied 列表（后端整组替换）；
+   * 管理员那行压根没有 checkbox，正常点不出来。
+   */
+  async function togglePlugin(member: Member, pluginId: string) {
+    if (pluginBusy !== null) return;
+    const next = toggleDenied(member.denied_plugins, pluginId);
+    const label = sitePlugins.find((p) => p.id === pluginId)?.name ?? pluginId;
+    setPluginBusy(member.id);
+    setNotice(null);
+    setData((prev) => withDeniedPlugins(prev, member.id, next));
+    try {
+      await apiPatch<{ ok: boolean; denied_plugins: string[] }>(
+        `/api/members/${member.id}/plugins`,
+        { denied_plugins: next },
+      );
+      setNotice({
+        level: "ok",
+        text: next.includes(pluginId)
+          ? `已收回 ${member.name} 的「${label}」模块。`
+          : `已恢复 ${member.name} 的「${label}」模块。`,
+      });
+    } catch (e) {
+      setData((prev) => withDeniedPlugins(prev, member.id, member.denied_plugins));
+      setNotice({ level: "err", text: errText(e, "模块权限没改成") });
+    } finally {
+      setPluginBusy(null);
     }
   }
 
@@ -452,6 +553,8 @@ export function MembersPage() {
                         <th scope="col">姓名</th>
                         <th scope="col">状态</th>
                         <th scope="col">建设权限</th>
+                        <th scope="col">Token 额度</th>
+                        <th scope="col">模块</th>
                         <th scope="col">操作</th>
                       </tr>
                     </thead>
@@ -465,6 +568,12 @@ export function MembersPage() {
                               </td>
                               <td>
                                 <span className="pill mini">{row.statusLabel}</span>
+                              </td>
+                              <td>
+                                <span className="muted">—</span>
+                              </td>
+                              <td>
+                                <span className="muted">—</span>
                               </td>
                               <td>
                                 <span className="muted">—</span>
@@ -521,6 +630,55 @@ export function MembersPage() {
                                 </label>
                               )}
                             </td>
+                            <td>
+                              {row.isAdmin ? (
+                                <span className="muted">无限</span>
+                              ) : row.off ? (
+                                <span className="muted">—</span>
+                              ) : (
+                                <span className="quota-cell">
+                                  {quotaLabel(user)}
+                                  <button
+                                    type="button"
+                                    className="btn mini"
+                                    onClick={() => openQuota(user)}
+                                  >
+                                    调整
+                                  </button>
+                                </span>
+                              )}
+                            </td>
+                            <td>
+                              {sitePlugins.length === 0 ? (
+                                <span className="muted">—</span>
+                              ) : row.isAdmin ? (
+                                <span className="muted">全部模块</span>
+                              ) : row.off ? (
+                                <span className="muted">—</span>
+                              ) : (
+                                <span className="plugin-toggles">
+                                  {sitePlugins.map((plugin) => (
+                                    <label
+                                      className="perm-toggle"
+                                      key={plugin.id}
+                                      title={
+                                        user.denied_plugins.includes(plugin.id)
+                                          ? "打开后恢复这个模块的入口与页面"
+                                          : "关闭后收回这个模块：导航与深链都不再可用"
+                                      }
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={!user.denied_plugins.includes(plugin.id)}
+                                        disabled={pluginBusy === user.id}
+                                        onChange={() => void togglePlugin(user, plugin.id)}
+                                      />
+                                      {plugin.name}
+                                    </label>
+                                  ))}
+                                </span>
+                              )}
+                            </td>
                             <td className="row-actions">
                               {row.off && !row.isAdmin ? (
                                 <span className="muted">—</span>
@@ -532,6 +690,15 @@ export function MembersPage() {
                                   <button type="button" className="btn mini" onClick={() => openReset(user)}>
                                     重置口令
                                   </button>
+                                  {!row.isAdmin && !row.off && (
+                                    <button
+                                      type="button"
+                                      className="btn mini"
+                                      onClick={() => openUsage(user)}
+                                    >
+                                      用量清零
+                                    </button>
+                                  )}
                                   {canRemove(user, meId) && (
                                     <button
                                       type="button"
@@ -687,6 +854,60 @@ export function MembersPage() {
         >
           <p className="consequence">
             作废后这条链接立刻失效；已经用它注册或重置过的人不受影响。
+          </p>
+        </Modal>
+      )}
+
+      {modal !== null && modal.kind === "quota" && (
+        <Modal
+          title={`给「${modal.member.name}」调整 Token 额度`}
+          confirmLabel="保存"
+          busy={busy}
+          error={modalError}
+          confirmDisabled={!quotaUnlimited && quotaFromInput(quotaValue) === null}
+          onConfirm={() => void confirmModal()}
+          onClose={closeModal}
+        >
+          <label className="field" htmlFor="quota-input">
+            额度（百万 token）
+          </label>
+          <input
+            id="quota-input"
+            className="input"
+            type="number"
+            min="0"
+            step="0.1"
+            value={quotaValue}
+            onChange={(e) => setQuotaValue(e.target.value)}
+            disabled={quotaUnlimited}
+            autoFocus
+          />
+          <label className="perm-toggle quota-unlimited">
+            <input
+              type="checkbox"
+              checked={quotaUnlimited}
+              onChange={(e) => setQuotaUnlimited(e.target.checked)}
+            />
+            无限额度
+          </label>
+          <p className="modal-tip">
+            以百万（M）token 为单位，支持小数；勾选「无限额度」就不受限制。当前已用{" "}
+            {formatTokens(modal.member.tokens_used)}。
+          </p>
+        </Modal>
+      )}
+
+      {modal !== null && modal.kind === "usage" && (
+        <Modal
+          title={`把「${modal.member.name}」的用量清零？`}
+          confirmLabel="清零"
+          busy={busy}
+          error={modalError}
+          onConfirm={() => void confirmModal()}
+          onClose={closeModal}
+        >
+          <p className="consequence">
+            清零后已用 token 从 0 重新累计；额度不变，历史消息与引注不受影响。
           </p>
         </Modal>
       )}

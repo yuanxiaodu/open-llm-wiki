@@ -113,10 +113,16 @@ describe("readErrorEnvelope：非 2xx 响应体 → 人话 + 其余键（全站�
 describe("normalizeIdentity / canBuildWiki：旧数据不把所有人锁成只读", () => {
   it("新形状原样保留 can_build_wiki", () => {
     expect(normalizeIdentity({ id: 1, name: "张三", role: "member", can_build_wiki: false })).toEqual(
-      { id: 1, name: "张三", role: "member", can_build_wiki: false },
+      {
+        id: 1, name: "张三", role: "member", can_build_wiki: false,
+        plugins: null, token_quota: null, tokens_used: 0,
+      },
     );
     expect(normalizeIdentity({ id: 1, name: "张三", role: "admin", can_build_wiki: true })).toEqual(
-      { id: 1, name: "张三", role: "admin", can_build_wiki: true },
+      {
+        id: 1, name: "张三", role: "admin", can_build_wiki: true,
+        plugins: null, token_quota: null, tokens_used: 0,
+      },
     );
   });
 
@@ -127,6 +133,9 @@ describe("normalizeIdentity / canBuildWiki：旧数据不把所有人锁成只�
       name: "李四",
       role: "member",
       can_build_wiki: true,
+      plugins: null,
+      token_quota: null,
+      tokens_used: 0,
     });
   });
 
@@ -145,8 +154,75 @@ describe("normalizeIdentity / canBuildWiki：旧数据不把所有人锁成只�
 
   it("canBuildWiki：管理员恒 true；其余看字段；没身份 false", () => {
     expect(canBuildWiki(null)).toBe(false);
-    expect(canBuildWiki({ id: 1, name: "管理员", role: "admin", can_build_wiki: false })).toBe(true);
-    expect(canBuildWiki({ id: 2, name: "成员", role: "member", can_build_wiki: true })).toBe(true);
-    expect(canBuildWiki({ id: 2, name: "成员", role: "member", can_build_wiki: false })).toBe(false);
+    expect(canBuildWiki({
+      id: 1, name: "管理员", role: "admin", can_build_wiki: false,
+      plugins: null, token_quota: null, tokens_used: 0,
+    })).toBe(true);
+    expect(canBuildWiki({
+      id: 2, name: "成员", role: "member", can_build_wiki: true,
+      plugins: null, token_quota: null, tokens_used: 0,
+    })).toBe(true);
+    expect(canBuildWiki({
+      id: 2, name: "成员", role: "member", can_build_wiki: false,
+      plugins: null, token_quota: null, tokens_used: 0,
+    })).toBe(false);
+  });
+});
+
+describe("normalizeIdentity：额度/模块新字段兜底（2026-12-28，旧数据不把人锁死）", () => {
+  it("旧数据没有新键 → plugins null（不限）/ token_quota null（无限）/ tokens_used 0", () => {
+    expect(normalizeIdentity({ id: 2, name: "李四", role: "member", can_build_wiki: true })).toEqual({
+      id: 2,
+      name: "李四",
+      role: "member",
+      can_build_wiki: true,
+      plugins: null,
+      token_quota: null,
+      tokens_used: 0,
+    });
+  });
+
+  it("新形状原样保留：有限额度 + 插件名单 + 已用量", () => {
+    expect(normalizeIdentity({
+      id: 3, name: "王五", role: "member", can_build_wiki: true,
+      plugins: ["book"], token_quota: 100_000_000, tokens_used: 1_500_000,
+    })).toEqual({
+      id: 3, name: "王五", role: "member", can_build_wiki: true,
+      plugins: ["book"], token_quota: 100_000_000, tokens_used: 1_500_000,
+    });
+  });
+
+  it("管理员：plugins 是全部启用插件名单，token_quota 恒 null", () => {
+    const got = normalizeIdentity({
+      id: 1, name: "管理员", role: "admin", can_build_wiki: true,
+      plugins: ["book", "next"], token_quota: null, tokens_used: 42,
+    });
+    expect(got?.plugins).toEqual(["book", "next"]);
+    expect(got?.token_quota).toBeNull();
+    expect(got?.tokens_used).toBe(42);
+  });
+
+  it("写坏的值走兜底：plugins 不是数组 → null；额度/用量不是数 → null / 0", () => {
+    const got = normalizeIdentity({
+      id: 4, name: "赵六", role: "member",
+      plugins: "book", token_quota: "100", tokens_used: null,
+    });
+    expect(got?.plugins).toBeNull();
+    expect(got?.token_quota).toBeNull();
+    expect(got?.tokens_used).toBe(0);
+    const nan = normalizeIdentity({
+      id: 4, name: "赵六", role: "member", token_quota: NaN, tokens_used: Infinity,
+    });
+    expect(nan?.token_quota).toBeNull();
+    expect(nan?.tokens_used).toBe(0);
+  });
+
+  it("plugins 数组里的非字符串成员丢掉；空数组是合法名单（一个模块都没有）", () => {
+    expect(normalizeIdentity({
+      id: 5, name: "钱七", role: "member", plugins: ["book", 3, null],
+    })?.plugins).toEqual(["book"]);
+    expect(normalizeIdentity({
+      id: 5, name: "钱七", role: "member", plugins: [],
+    })?.plugins).toEqual([]);
   });
 });

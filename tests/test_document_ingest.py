@@ -404,3 +404,96 @@ def test_uploads_api_lists_materials_with_chars(client, conn, member, member_log
 
 def test_uploads_api_requires_login(client):
     assert client.get("/api/uploads").status_code == 401
+
+
+# --- 2026-12-28：token 额度（记账 + 块边界拦截） --------------------------------
+
+
+def _metered_stub(monkeypatch, payload_or_fn):
+    """_call_model 的替身，但像真身一样把 usage 累进 _METRICS（记账的数据源）。"""
+    def fake(messages):
+        metrics = document_ingest._METRICS.current
+        metrics["model_calls"] += 1
+        metrics["prompt_tokens"] += 100
+        metrics["completion_tokens"] += 20
+        if callable(payload_or_fn):
+            return payload_or_fn(messages)
+        return payload_or_fn
+
+    monkeypatch.setattr(document_ingest, "_call_model", fake)
+
+
+def test_run_job_records_usage_for_the_actor(conn, vault, member, monkeypatch, no_spawn):
+    from tests.conftest import fetch_one
+
+    up_id = _upload(conn, member.user_id, "产品经理要用数据说话。")
+    _metered_stub(monkeypatch, {"pages": []})
+    job_id = _start(conn, up_id, actor_id=member.user_id)
+    document_ingest._run_job(job_id)
+
+    assert document_ingest.get_job(conn, job_id)["status"] == "done"
+    row = fetch_one(
+        "SELECT * FROM token_usage WHERE job_id = ?", (job_id,)
+    )
+    assert row is not None and row["kind"] == "document_ingest"
+    assert row["user_id"] == member.user_id
+    assert (row["input_tokens"], row["output_tokens"], row["total_tokens"]) == (100, 20, 120)
+    assert fetch_one(
+        "SELECT tokens_used FROM users WHERE id = ?", (member.user_id,)
+    )["tokens_used"] == 120
+
+
+def test_quota_stops_the_job_at_chunk_boundary(conn, vault, member, monkeypatch, no_spawn):
+    """块边界额度闸：第一块烧完就把额度摁满，第二块前停下（failed + 人话），已耗照记。"""
+    from tests.conftest import fetch_one
+
+    text = "这一句是文档内容。" * 2000   # 至少 2 块
+    up_id = _upload(conn, member.user_id, text)
+
+    def fake(messages):
+        metrics = document_ingest._METRICS.current
+        metrics["model_calls"] += 1
+        metrics["prompt_tokens"] += 100
+        metrics["completion_tokens"] += 20
+        conn.execute(
+            "UPDATE users SET tokens_used = token_quota WHERE id = ?", (member.user_id,)
+        )
+        conn.commit()
+        return {"pages": []}
+
+    monkeypatch.setattr(document_ingest, "_call_model", fake)
+    job_id = _start(conn, up_id, actor_id=member.user_id)
+    assert document_ingest.get_job(conn, job_id)["chunks_total"] >= 2
+    document_ingest._run_job(job_id)
+
+    job = document_ingest.get_job(conn, job_id)
+    assert job["status"] == "failed"
+    assert "Token 额度已用完" in job["error"]
+    assert job["chunks_done"] == 1   # 只烧了一块
+    assert fetch_one(
+        "SELECT total_tokens FROM token_usage WHERE job_id = ?", (job_id,)
+    )["total_tokens"] == 120
+
+
+def test_cancelled_job_still_records_usage(conn, vault, member, monkeypatch, no_spawn):
+    from tests.conftest import fetch_one
+
+    text = "这一句是文档内容。" * 2000
+    up_id = _upload(conn, member.user_id, text)
+
+    def fake(messages):
+        metrics = document_ingest._METRICS.current
+        metrics["model_calls"] += 1
+        metrics["prompt_tokens"] += 100
+        metrics["completion_tokens"] += 20
+        document_ingest._cancel_event(job_id).set()
+        return {"pages": []}
+
+    monkeypatch.setattr(document_ingest, "_call_model", fake)
+    job_id = _start(conn, up_id, actor_id=member.user_id)
+    document_ingest._run_job(job_id)
+
+    assert document_ingest.get_job(conn, job_id)["status"] == "cancelled"
+    assert fetch_one(
+        "SELECT total_tokens FROM token_usage WHERE job_id = ?", (job_id,)
+    )["total_tokens"] == 120

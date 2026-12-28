@@ -70,6 +70,12 @@ def model_settings() -> ModelSettings:
     """这一轮调用要带的 ModelSettings：只做一件承重的事——把 DeepSeek 的思考模式
     显式关掉（默认取值见 settings.llm_thinking）。
 
+    第二件承重的事（2026-12-28，token 额度计量）：`include_usage=True`。SDK 的
+    chat-completions 适配层只对"官方 OpenAI client"默认开 stream_options.include_usage，
+    DeepSeek 的 base_url 判为非官方 → 不显式开就**根本不发** stream_options，流末
+    没有 usage chunk。开了之后每次模型调用的终态 ResponseCompletedEvent 带真实用量
+    （runner._relay 据此累加，封口写 messages.usage_json 与 token_usage 账本）。
+
     为什么必须显式关：DeepSeek 的思考模式**默认打开**，而它要求携带 tools 的请求把
     历史里的 `reasoning_content` 完整回传，否则直接 400。我们的 harness（Agents SDK 的
     chat-completions 适配层）只保留 assistant 正文与 tool_calls，不保存思考内容，所以
@@ -82,7 +88,10 @@ def model_settings() -> ModelSettings:
     """
     from agents import ModelSettings
 
-    return ModelSettings(extra_body={"thinking": {"type": settings.llm_thinking}})
+    return ModelSettings(
+        include_usage=True,
+        extra_body={"thinking": {"type": settings.llm_thinking}},
+    )
 
 
 def is_quota_error(exc: BaseException) -> bool:

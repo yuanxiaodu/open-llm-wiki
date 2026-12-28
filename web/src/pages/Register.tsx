@@ -83,6 +83,10 @@ export function Register() {
         name: me.name,
         role: me.role,
         can_build_wiki: me.can_build_wiki !== false,
+        // 新字段兜底与 normalizeIdentity 同口径（旧后端缺键：null=不限/无限，0=没用过）
+        plugins: Array.isArray(me.plugins) ? me.plugins : null,
+        token_quota: typeof me.token_quota === "number" ? me.token_quota : null,
+        tokens_used: typeof me.tokens_used === "number" ? me.tokens_used : 0,
       });
       navigate("/", { replace: true });
     } catch (err) {

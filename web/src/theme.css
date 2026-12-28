@@ -1620,6 +1620,20 @@ a:focus-visible {
 
 /* ---------- 输入区：悬浮圆角卡片 ---------- */
 
+/* 有限额度账号：输入区上方一行用量（无限/管理员不渲染这一行） */
+.chat .quota-line {
+  flex: none;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 0 24px 2px;
+  color: var(--chat-muted);
+  font-size: 12px;
+}
+
+.chat .quota-line.bad {
+  color: var(--err-text);
+}
+
 .chat .composer {
   flex: none;
   padding: 8px 24px 16px;

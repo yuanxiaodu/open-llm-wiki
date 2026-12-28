@@ -20,6 +20,12 @@ export interface Member {
    * 旧数据没有这一列时按 true 兜底——迁移前所有成员本来都能建设。
    */
   can_build_wiki: boolean;
+  /** Token 额度；null=无限（管理员恒 null）。旧数据缺列按 null 兜底。 */
+  token_quota: number | null;
+  /** 终身累计已用 token；旧数据缺列按 0 兜底。 */
+  tokens_used: number;
+  /** 被收回的插件 id（整组替换语义）；空数组=全部可见。旧数据缺列按 [] 兜底。 */
+  denied_plugins: string[];
 }
 
 export interface Invite {
@@ -77,6 +83,17 @@ function bool(v: unknown, fallback: boolean): boolean {
   return fallback;
 }
 
+/** 可空数值列：只认有限数字，其余（缺列/null/写坏）一律 null（额度缺省=无限）。 */
+function numOrNull(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+/** 字符串数组列：缺列/不是数组 → []；数组里的非字符串成员丢掉。 */
+function strList(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((item): item is string => typeof item === "string");
+}
+
 export function normalizeMembers(raw: unknown): MembersData {
   const r = obj(raw);
   const usersRaw = Array.isArray(r.users) ? (r.users as unknown[]) : [];
@@ -95,6 +112,9 @@ export function normalizeMembers(raw: unknown): MembersData {
       last_login_at: strOrNull(u.last_login_at),
       deactivated_at: strOrNull(u.deactivated_at),
       can_build_wiki: bool(u.can_build_wiki, true),
+      token_quota: numOrNull(u.token_quota),
+      tokens_used: num(u.tokens_used),
+      denied_plugins: strList(u.denied_plugins),
     });
   }
   const invites: Invite[] = [];
@@ -211,6 +231,55 @@ export const MEMBER_NAME_MAX = 60;
 export function validMemberName(name: string): boolean {
   const clean = (name ?? "").trim();
   return clean !== "" && clean.length <= MEMBER_NAME_MAX;
+}
+
+// ---------- Token 额度与模块权限（2026-12-28） ----------
+
+/** 保留一位小数；整数去掉多余的 .0（100 → "100"，不是 "100.0"）。 */
+function oneDecimal(n: number): string {
+  const s = n.toFixed(1);
+  return s.endsWith(".0") ? s.slice(0, -2) : s;
+}
+
+/**
+ * token 数的人话：≥1_000_000 → "x.xM"，≥1_000 → "x.xK"，否则原数；
+ * 一位小数、整数去 .0（100_000_000 → "100M"）。非有限数兜底 0——别把 NaN 摆上屏幕。
+ */
+export function formatTokens(n: number): string {
+  const value = Number.isFinite(n) ? n : 0;
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000) return `${oneDecimal(value / 1_000_000)}M`;
+  if (abs >= 1_000) return `${oneDecimal(value / 1_000)}K`;
+  return oneDecimal(value);
+}
+
+/**
+ * 成员行「Token 额度」格：已用 X / Y；null 额度=无限。
+ * 管理员行（恒「无限」）与停用行（「—」）的措辞由页面自己摆，这里只说额度本身。
+ */
+export function quotaLabel(member: Pick<Member, "token_quota" | "tokens_used">): string {
+  const quota = member.token_quota === null ? "无限" : formatTokens(member.token_quota);
+  return `已用 ${formatTokens(member.tokens_used)} / ${quota}`;
+}
+
+/**
+ * 模块开关：id 在 denied 列表里 → 移除（恢复可见）；不在 → 加入（收回）。
+ * 返回新数组、不改入参——乐观更新与失败回滚各拿各的副本，互不污染。
+ */
+export function toggleDenied(list: readonly string[], id: string): string[] {
+  return list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
+}
+
+/**
+ * 额度弹窗输入（以百万 token 为单位）→ token 数：Math.round(x * 1e6)，支持小数。
+ * 空/不是数/负数 → null（不可提交，后端也会 400 兜底）；「无限」由勾选决定，不走这里。
+ */
+export function quotaFromInput(value: string): number | null {
+  const clean = (value ?? "").trim();
+  if (clean === "") return null;
+  const n = Number(clean);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n * 1_000_000);
 }
 
 // ---------- 统一生命周期表（2026-12-27 管理页三 Tab 改造） ----------
