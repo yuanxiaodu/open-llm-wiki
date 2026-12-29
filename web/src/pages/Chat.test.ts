@@ -375,7 +375,8 @@ describe("Token 额度：有限额度显示用量，用尽客户端禁发（2026
     expect(CHAT).toContain('import { formatTokens } from "../members.ts";');
     expect(CHAT).toContain("const quota = me.token_quota ?? null;");
     expect(CHAT).toContain("{quota !== null && (");
-    expect(CHAT).toContain("Token 额度：已用 {formatTokens(tokensUsed)} / {formatTokens(quota)}");
+    expect(CHAT).toContain("Token 额度：剩余 {formatTokens(Math.max(0, quota - tokensUsed))}");
+    expect(CHAT).toContain("（已用 {formatTokens(tokensUsed)} / {formatTokens(quota)}）");
   });
 
   it("禁发条件：已用 >= 额度；无限（null）不拦；send() 的守卫带上它", () => {

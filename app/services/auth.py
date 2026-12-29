@@ -17,6 +17,9 @@ _DKLEN = 32
 MAX_FAILS = 5
 LOCK_SECONDS = 300
 
+# 姓名上限（2026-12-29 自助改名）：与前端 members.ts 的 MEMBER_NAME_MAX 同值。
+NAME_MAX = 60
+
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)

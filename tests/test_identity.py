@@ -180,7 +180,7 @@ def test_members_api_is_admin_only(client, admin, browser):
 
 def test_member_cannot_touch_member_management(client, admin, browser):
     who, _ = make_member(browser, client, "张三", PHONE_A)
-    for path in ("/api/members/invites", "/api/members/1/rename", "/api/members/1/remove",
+    for path in ("/api/members/invites", "/api/members/1/remove",
                  "/api/members/1/reset-login", "/api/members/invites/1/revoke"):
         response = who.post(path, data={"name": "改名"})
         assert response.status_code == 403, path
@@ -194,15 +194,16 @@ def test_member_cannot_touch_member_management(client, admin, browser):
 
 
 def test_rename_and_remove_keep_history(client, admin, browser):
-    """旧公共房间版的 S1 口径：改名+移除后，旧消息上的 user_name 还在（引注来源姓名不丢）。"""
+    """旧公共房间版的 S1 口径：改名+移除后，旧消息上的 user_name 还在（引注来源姓名不丢）。
+
+    2026-12-29 起改名走用户自助（POST /api/me/rename）。
+    """
     who, _ = make_member(browser, client, "张三", PHONE_A)
     sid = who.post("/api/chat/sessions").json()["id"]
     assert who.post(f"/api/chat/{sid}/messages", data={"content": "我说过一句话。"}).status_code == 200
     person = fetch_one("SELECT * FROM users WHERE phone = ?", (PHONE_A,))
 
-    assert client.post(
-        f"/api/members/{person['id']}/rename", data={"name": "张三丰"}
-    ).status_code == 200
+    assert who.post("/api/me/rename", json={"name": "张三丰"}).status_code == 200
     assert fetch_one("SELECT * FROM users WHERE id = ?", (person["id"],))["name"] == "张三丰"
 
     assert client.post(f"/api/members/{person['id']}/remove").status_code == 200

@@ -20,7 +20,6 @@ import {
   quotaFromInput,
   quotaLabel,
   toggleDenied,
-  validMemberName,
 } from "../members.ts";
 import type { ChatVisibility, Invite, Member, MembersData, SiteSettings } from "../members.ts";
 
@@ -44,7 +43,9 @@ import type { ChatVisibility, Invite, Member, MembersData, SiteSettings } from "
 // 所有写操作都是弹窗确认或开关即时提交 + 人话横幅；邀请/重置链接只显示一次，
 // 复制走 clipboard.ts（HTTP 非安全上下文回退 execCommand）。
 //
-// 改名与新建邀请用 **FormData**（后端收 Form(...)）；权限与站点设置是 JSON PATCH。
+// 新建邀请用 **FormData**（后端收 Form(...)）；权限/额度/模块与站点设置是 JSON PATCH。
+// 改名不在这里（2026-12-29）：用户自助改自己的名字，入口在全站外壳底部身份行
+// （AppShell 的「改名」→ POST /api/me/rename）；管理员不再代改他人姓名。
 //
 // 2026-12-28 人员表新增两列：**Token 额度**（已用/额度 + 「调整」弹窗，以百万 token
 // 为单位；「用量清零」在操作列，确认弹窗后 POST usage/reset）与**模块**（站点启用的
@@ -52,7 +53,6 @@ import type { ChatVisibility, Invite, Member, MembersData, SiteSettings } from "
 // 「全部模块」不可改；停用行两列都是「—」；站点没启用插件时模块列整列「—」。
 
 type ModalState =
-  | { kind: "rename"; member: Member }
   | { kind: "remove"; member: Member }
   | { kind: "reset"; member: Member }
   | { kind: "quota"; member: Member }
@@ -145,7 +145,6 @@ export function MembersPage() {
   const [tokenPanel, setTokenPanel] = useState<TokenPanel | null>(null);
 
   const [modal, setModal] = useState<ModalState | null>(null);
-  const [renameValue, setRenameValue] = useState("");
   const [modalError, setModalError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -221,13 +220,6 @@ export function MembersPage() {
     if (target !== null && target.isConnected) target.focus();
   }
 
-  function openRename(member: Member) {
-    rememberFocus();
-    setModalError("");
-    setRenameValue(member.name);
-    setModal({ kind: "rename", member });
-  }
-
   function openRemove(member: Member) {
     rememberFocus();
     setModalError("");
@@ -277,14 +269,7 @@ export function MembersPage() {
     setBusy(true);
     setModalError("");
     try {
-      if (modal.kind === "rename") {
-        const form = new FormData();
-        form.set("name", renameValue.trim());
-        await apiPostForm<{ ok: boolean }>(`/api/members/${modal.member.id}/rename`, form);
-        setModal(null);
-        restoreFocus();
-        await reloadAfter("姓名已改。");
-      } else if (modal.kind === "remove") {
+      if (modal.kind === "remove") {
         await apiPost<{ ok: boolean }>(`/api/members/${modal.member.id}/remove`);
         setModal(null);
         restoreFocus();
@@ -684,9 +669,6 @@ export function MembersPage() {
                                 <span className="muted">—</span>
                               ) : (
                                 <>
-                                  <button type="button" className="btn mini" onClick={() => openRename(user)}>
-                                    改名
-                                  </button>
                                   <button type="button" className="btn mini" onClick={() => openReset(user)}>
                                     重置口令
                                   </button>
@@ -785,31 +767,6 @@ export function MembersPage() {
           )}
         </Tabs>
       </div>
-
-      {modal !== null && modal.kind === "rename" && (
-        <Modal
-          title={`给「${modal.member.name}」改名`}
-          confirmLabel="保存"
-          busy={busy}
-          error={modalError}
-          confirmDisabled={!validMemberName(renameValue)}
-          onConfirm={() => void confirmModal()}
-          onClose={closeModal}
-        >
-          <label className="field" htmlFor="rename-input">
-            新姓名
-          </label>
-          <input
-            id="rename-input"
-            className="input"
-            value={renameValue}
-            onChange={(e) => setRenameValue(e.target.value)}
-            maxLength={MEMBER_NAME_MAX}
-            autoFocus
-          />
-          <p className="modal-tip">姓名会显示在会话、引注与成员列表里。</p>
-        </Modal>
-      )}
 
       {modal !== null && modal.kind === "remove" && (
         <Modal

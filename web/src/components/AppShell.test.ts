@@ -11,6 +11,17 @@ import APP from "../App.tsx?raw";
 import CSS from "../vault.css?raw";
 
 describe("AppShell：全站唯一外壳", () => {
+  it("自助改名（2026-12-29）：身份行「改名」→ POST /api/me/rename，成功后 setIdentity 即时更新", () => {
+    expect(APPSHELL).toContain('className="link shell-rename"');
+    expect(APPSHELL).toContain("改名");
+    expect(APPSHELL).toContain('"/api/me/rename"');
+    expect(APPSHELL).toContain("setIdentity({ ...me, name })");
+    expect(APPSHELL).toContain("validMemberName(renameValue)");
+    expect(APPSHELL).toContain('title="改自己的名字"');
+    // 管理员代改他人的旧入口不在外壳里（成员页也已移除）
+    expect(APPSHELL).not.toContain("/api/members/");
+  });
+
   it("App 不再引用 AppHeader；chat/wiki 各自包 AppShell，日志/成员在路由里包", () => {
     expect(APP).not.toContain("AppHeader");
     expect(APP).toContain("<AuthOnly />");

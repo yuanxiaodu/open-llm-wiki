@@ -64,17 +64,6 @@
         "title": "Body_post_upload_api_chat__session_id__upload_post",
         "type": "object"
       },
-      "Body_rename_api_members__user_id__rename_post": {
-        "properties": {
-          "name": {
-            "default": "",
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "title": "Body_rename_api_members__user_id__rename_post",
-        "type": "object"
-      },
       "EditBody": {
         "description": "POST /api/wiki/{path}/edit 的入参：title/type 不动，所以不收。\n\ntags/sources 省略（None）时保留这一页现行的值；\nconfidence/contested/contradictions 沿用现行值（这条路由是开发机/测试用的人改口）。",
         "properties": {
@@ -291,6 +280,17 @@
           "confirm"
         ],
         "title": "RegisterBody",
+        "type": "object"
+      },
+      "RenameBody": {
+        "properties": {
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "title": "RenameBody",
         "type": "object"
       },
       "SettingsBody": {
@@ -1300,6 +1300,43 @@
         "summary": "Me"
       }
     },
+    "/api/me/rename": {
+      "post": {
+        "description": "改自己的名字（2026-12-29）：改名是用户自己的权利，管理员不再代改他人姓名。\n\n语义沿用 auth.rename_member：users.name 与邀请链接上的名字一起改（重设链接按\nuser_id 绑人，改名不影响它可用）。空名字/超 NAME_MAX → 400 人话。改完成员页与\n历史消息里的显示名跟着变（user_name 是现查的），前端身份由 setIdentity 即时更新。",
+        "operationId": "rename_me_api_me_rename_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rename Me"
+      }
+    },
     "/api/members": {
       "get": {
         "operationId": "members_api_members_get",
@@ -1567,52 +1604,6 @@
           }
         },
         "summary": "Remove"
-      }
-    },
-    "/api/members/{user_id}/rename": {
-      "post": {
-        "operationId": "rename_api_members__user_id__rename_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "user_id",
-            "required": true,
-            "schema": {
-              "title": "User Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/x-www-form-urlencoded": {
-              "schema": {
-                "$ref": "#/components/schemas/Body_rename_api_members__user_id__rename_post"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Rename"
       }
     },
     "/api/members/{user_id}/reset-login": {

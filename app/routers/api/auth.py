@@ -36,6 +36,10 @@ class RegisterBody(BaseModel):
     confirm: str
 
 
+class RenameBody(BaseModel):
+    name: str = ""
+
+
 @router.post("/api/login")
 def login(body: LoginBody, request: Request, conn: sqlite3.Connection = Conn):
     ok, payload = auth.try_login(conn, body.phone, body.password)
@@ -61,6 +65,23 @@ def me(user=RequiredUser, conn: sqlite3.Connection = Conn):
 def logout(request: Request):
     auth.logout(request)
     return {"ok": True}
+
+
+@router.post("/api/me/rename")
+def rename_me(body: RenameBody, conn: sqlite3.Connection = Conn, user=RequiredUser):
+    """改自己的名字（2026-12-29）：改名是用户自己的权利，管理员不再代改他人姓名。
+
+    语义沿用 auth.rename_member：users.name 与邀请链接上的名字一起改（重设链接按
+    user_id 绑人，改名不影响它可用）。空名字/超 NAME_MAX → 400 人话。改完成员页与
+    历史消息里的显示名跟着变（user_name 是现查的），前端身份由 setIdentity 即时更新。
+    """
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "填个姓名")
+    if len(name) > auth.NAME_MAX:
+        raise HTTPException(400, f"名字太长了（最长 {auth.NAME_MAX} 字）")
+    auth.rename_member(conn, user["id"], name)
+    return {"ok": True, "name": name}
 
 
 @router.get("/api/invites/{token}")

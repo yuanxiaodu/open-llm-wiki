@@ -2040,6 +2040,11 @@
   color: #2f5d50;
 }
 
+.shell-rename {
+  flex: none;
+  color: #8a8a8a;
+}
+
 /* 对话页的会话列表内容（原 .chat .sb 的选择器不在了，统一挪到 shell 下） */
 .shell-side .sb-context {
   display: flex;

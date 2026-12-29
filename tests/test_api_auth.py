@@ -518,10 +518,17 @@ def test_reset_link_for_deactivated_account_is_400_not_500(client, admin, member
     ] == 0
 
 
-def test_reset_link_survives_a_rename(client, admin, member):
-    """reset 链接按 user_id 绑人（迁移 0008）：改名之后旧链接照样能用。"""
+def test_reset_link_survives_a_rename(client, admin, member, browser):
+    """reset 链接按 user_id 绑人（迁移 0008）：改名之后旧链接照样能用。
+
+    2026-12-29 起改名是用户自助（POST /api/me/rename），管理员不再代改。
+    """
+    from tests.conftest import api_login
+
     token = client.post(f"/api/members/{member.user_id}/reset-login").json()["token"]
-    client.post(f"/api/members/{member.user_id}/rename", data={"name": "张三丰"})
+    member_browser = browser()
+    api_login(member_browser, MEMBER_PHONE, MEMBER_PASSWORD)
+    assert member_browser.post("/api/me/rename", json={"name": "张三丰"}).status_code == 200
 
     resp = client.post("/api/register", json={
         "token": token, "phone": MEMBER_PHONE,
@@ -531,6 +538,45 @@ def test_reset_link_survives_a_rename(client, admin, member):
     body = resp.json()
     assert body["id"] == member.user_id and body["name"] == "张三丰"
     assert login(client, password="brand-new-pass").status_code == 200
+
+
+# --- 自助改名（2026-12-29：改名是用户自己的权利，管理员不再代改） ----------------
+
+
+def test_self_rename_updates_display_and_invite_names(client, admin, member, browser):
+    from tests.conftest import api_login
+
+    token = client.post(f"/api/members/{member.user_id}/reset-login").json()["token"]
+    who = browser()
+    api_login(who, MEMBER_PHONE, MEMBER_PASSWORD)
+    resp = who.post("/api/me/rename", json={"name": "  张三丰  "})
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"ok": True, "name": "张三丰"}
+    assert fetch_one(
+        "SELECT name FROM users WHERE id = ?", (member.user_id,)
+    )["name"] == "张三丰"
+    # 邀请/重设链接上的名字跟着改（auth.rename_member 的既有语义）
+    assert fetch_one(
+        "SELECT name FROM invites WHERE token = ?", (token,)
+    )["name"] == "张三丰"
+    # /api/me 即时反映新名字
+    assert who.get("/api/me").json()["name"] == "张三丰"
+
+
+def test_self_rename_validates_name(client, member_login):
+    assert client.post("/api/me/rename", json={"name": "   "}).status_code == 400
+    assert client.post("/api/me/rename", json={"name": "字" * 61}).status_code == 400
+    assert client.post("/api/me/rename", json={"name": "字" * 60}).status_code == 200
+
+
+def test_self_rename_requires_login(client):
+    assert client.post("/api/me/rename", json={"name": "新名字"}).status_code == 401
+
+
+def test_admin_renames_self_via_the_same_route(client, admin):
+    resp = client.post("/api/me/rename", json={"name": "新管理员名"})
+    assert resp.status_code == 200, resp.text
+    assert fetch_one("SELECT name FROM users WHERE role = 'admin'")["name"] == "新管理员名"
 
 
 def test_reset_link_does_not_cross_namesakes(client, admin, conn, member):

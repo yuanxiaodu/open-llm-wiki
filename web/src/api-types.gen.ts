@@ -281,6 +281,17 @@ export interface paths {
      */
     get: operations["me_api_me_get"];
   };
+  "/api/me/rename": {
+    /**
+     * Rename Me
+     * @description 改自己的名字（2026-12-29）：改名是用户自己的权利，管理员不再代改他人姓名。
+     *
+     * 语义沿用 auth.rename_member：users.name 与邀请链接上的名字一起改（重设链接按
+     * user_id 绑人，改名不影响它可用）。空名字/超 NAME_MAX → 400 人话。改完成员页与
+     * 历史消息里的显示名跟着变（user_name 是现查的），前端身份由 setIdentity 即时更新。
+     */
+    post: operations["rename_me_api_me_rename_post"];
+  };
   "/api/members": {
     /** Members */
     get: operations["members_api_members_get"];
@@ -324,10 +335,6 @@ export interface paths {
   "/api/members/{user_id}/remove": {
     /** Remove */
     post: operations["remove_api_members__user_id__remove_post"];
-  };
-  "/api/members/{user_id}/rename": {
-    /** Rename */
-    post: operations["rename_api_members__user_id__rename_post"];
   };
   "/api/members/{user_id}/reset-login": {
     /** Reset Login */
@@ -548,14 +555,6 @@ export interface components {
        */
       note?: string;
     };
-    /** Body_rename_api_members__user_id__rename_post */
-    Body_rename_api_members__user_id__rename_post: {
-      /**
-       * Name
-       * @default
-       */
-      name?: string;
-    };
     /**
      * EditBody
      * @description POST /api/wiki/{path}/edit 的入参：title/type 不动，所以不收。
@@ -669,6 +668,14 @@ export interface components {
       phone: string;
       /** Token */
       token: string;
+    };
+    /** RenameBody */
+    RenameBody: {
+      /**
+       * Name
+       * @default
+       */
+      name?: string;
     };
     /** SettingsBody */
     SettingsBody: {
@@ -1438,6 +1445,35 @@ export interface operations {
       };
     };
   };
+  /**
+   * Rename Me
+   * @description 改自己的名字（2026-12-29）：改名是用户自己的权利，管理员不再代改他人姓名。
+   *
+   * 语义沿用 auth.rename_member：users.name 与邀请链接上的名字一起改（重设链接按
+   * user_id 绑人，改名不影响它可用）。空名字/超 NAME_MAX → 400 人话。改完成员页与
+   * 历史消息里的显示名跟着变（user_name 是现查的），前端身份由 setIdentity 即时更新。
+   */
+  rename_me_api_me_rename_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RenameBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   /** Members */
   members_api_members_get: {
     responses: {
@@ -1595,33 +1631,6 @@ export interface operations {
     parameters: {
       path: {
         user_id: number;
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /** Rename */
-  rename_api_members__user_id__rename_post: {
-    parameters: {
-      path: {
-        user_id: number;
-      };
-    };
-    requestBody?: {
-      content: {
-        "application/x-www-form-urlencoded": components["schemas"]["Body_rename_api_members__user_id__rename_post"];
       };
     };
     responses: {

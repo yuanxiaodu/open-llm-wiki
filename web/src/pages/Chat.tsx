@@ -789,7 +789,8 @@ export function Chat() {
 
         {quota !== null && (
           <p className={`quota-line${quotaExhausted ? " bad" : ""}`} role="status">
-            Token 额度：已用 {formatTokens(tokensUsed)} / {formatTokens(quota)}
+            Token 额度：剩余 {formatTokens(Math.max(0, quota - tokensUsed))}
+            （已用 {formatTokens(tokensUsed)} / {formatTokens(quota)}）
           </p>
         )}
 

@@ -12,6 +12,9 @@ invites **合并两种用途**（2026-10-30 委托人反馈：成员页原来成
 
 人员权限只有一档：`can_build_wiki`。管理员恒有权限，也不能被改这一列。
 
+改名不在这里（2026-12-29）：改名是用户自己的权利，走 `POST /api/me/rename`（自助），
+管理员代改他人的路由已移除——管理员要改自己的名字也走同一条自助接口。
+
 2026-12-28 起多了两档按用户的设置（判据仍只在 access/quota 两处）：
 - **token 额度**：`PATCH .../quota`（null=无限）、`POST .../usage/reset`（清零，账本留痕）。
   users 行的 token_quota/tokens_used 随 SELECT * 自动带出；管理员恒无限，不能被改。
@@ -191,14 +194,6 @@ def revoke(invite_id: int, conn: sqlite3.Connection = Conn, user=RequiredAdmin):
 def remove(user_id: int, conn: sqlite3.Connection = Conn, user=RequiredAdmin):
     if not auth.deactivate(conn, user_id, user["id"]):
         raise HTTPException(400, "不能停用管理员或不存在的人")
-    return {"ok": True}
-
-
-@router.post("/api/members/{user_id}/rename")
-def rename(user_id: int, conn: sqlite3.Connection = Conn, user=RequiredAdmin,
-           name: str = Form("")):
-    if not auth.rename_member(conn, user_id, name.strip()):
-        raise HTTPException(400, "填个姓名")
     return {"ok": True}
 
 

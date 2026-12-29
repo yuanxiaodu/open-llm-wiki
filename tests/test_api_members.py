@@ -82,16 +82,12 @@ def test_revoke_is_idempotent(client, admin):
     assert client.get(f"/api/invites/{token}").status_code == 404
 
 
-def test_rename_needs_a_name(client, admin, member):
-    resp = client.post(f"/api/members/{member.user_id}/rename", data={"name": "  "})
-    assert resp.status_code == 400
-    assert resp.json() == {"error": "填个姓名"}
+def test_admin_rename_route_is_gone(client, admin, member):
+    """2026-12-29：改名移到用户自助（POST /api/me/rename，见 test_api_auth），
+    管理员代改他人的路由已移除。"""
+    resp = client.post(f"/api/members/{member.user_id}/rename", data={"name": "张三丰"})
+    assert resp.status_code in (404, 405)
     assert fetch_one("SELECT name FROM users WHERE id = ?", (member.user_id,))["name"] == "张三"
-
-    assert client.post(
-        f"/api/members/{member.user_id}/rename", data={"name": "张三丰"}
-    ).json() == {"ok": True}
-    assert fetch_one("SELECT name FROM users WHERE id = ?", (member.user_id,))["name"] == "张三丰"
 
 
 def test_remove_unknown_user_is_400(client, admin):

@@ -41,6 +41,13 @@ describe("Token 额度列与调整弹窗", () => {
 });
 
 describe("模块列：按用户收回/恢复插件", () => {
+  it("管理员代改名已移除（2026-12-29）：改名是用户自助（AppShell → /api/me/rename）", () => {
+    expect(MEMBERS_PAGE).not.toContain("openRename");
+    expect(MEMBERS_PAGE).not.toContain("}/rename");
+    expect(MEMBERS_PAGE).not.toContain('kind: "rename"');
+    expect(MEMBERS_PAGE).not.toContain("renameValue");
+  });
+
   it("checkbox 名单来自 useSiteConfig().plugins；checked = 不在 denied_plugins 里", () => {
     expect(MEMBERS_PAGE).toContain('import { useSiteConfig } from "../site.ts";');
     expect(MEMBERS_PAGE).toContain("const { plugins: sitePlugins } = useSiteConfig();");
