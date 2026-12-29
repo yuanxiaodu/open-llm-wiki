@@ -371,6 +371,27 @@ describe("可见范围：当前会话详情 404 时提示并回 /（2026-10-30�
 });
 
 describe("Token 额度：有限额度显示用量，用尽客户端禁发（2026-12-28）", () => {
+  it("新会话延迟创建（2026-12-29）：只导航 /chat，不往库里建空会话", () => {
+    const start = CHAT.indexOf("function newSession()");
+    const end = CHAT.indexOf("/** 改名/归档");
+    expect(start).toBeGreaterThan(-1);
+    const body = CHAT.slice(start, end);
+    expect(body).toContain('navigate("/chat")');
+    expect(body).not.toContain("apiPost");
+    expect(body).not.toContain("loadSessions");
+    // 已经在撰写中：焦点回输入框，不清任何东西
+    expect(body).toContain('document.getElementById("composer-text")?.focus()');
+  });
+
+  it("建会话只发生在首条发送（createSessionFor 是唯一 POST sessions 的地方）", () => {
+    expect(CHAT).toContain("async function createSessionFor(action: PendingAction)");
+    expect(CHAT.match(/apiPost<\{ id: number \}>\("\/api\/chat\/sessions"\)/g)).toHaveLength(1);
+  });
+
+  it("草稿只在发送成功后清一次：换会话/点新会话不清框", () => {
+    expect(CHAT.match(/setDraft\(""\)/g)).toHaveLength(1);
+  });
+
   it("用量行只对有限额度（token_quota != null）渲染；formatTokens 从 members.ts 来（纯函数无环）", () => {
     expect(CHAT).toContain('import { formatTokens } from "../members.ts";');
     expect(CHAT).toContain("const quota = me.token_quota ?? null;");

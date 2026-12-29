@@ -312,18 +312,20 @@ export function Chat() {
     navigate(location.pathname, { replace: true, state: null });
   }, [location.state, location.pathname, navigate, pushNotice]);
 
-  async function newSession() {
-    if (creating) return;
-    setCreating(true);
-    try {
-      const created = await apiPost<{ id: number }>("/api/chat/sessions");
-      await loadSessions();
-      navigate(`/chat/${created.id}`);
-    } catch (e) {
-      pushNotice(errText(e, "新会话没开成"));
-    } finally {
-      setCreating(false);
+  /**
+   * 新会话（2026-12-29 改版）：**不再立刻往库里建会话**——只进入"撰写中"状态
+   * （/chat，sid=null），会话在首条消息发送时才自动创建（createSessionFor）。
+   * 于是没提交过的空会话不会出现在左侧列表里，也不会攒一堆无标题空会话。
+   *
+   * 草稿与暂存附件不清：换会话 effect 只清在飞状态，不动 draft/staged——
+   * 框里填了没提交的内容，再点「新会话」还在框里（已经在撰写中就把焦点还给输入框）。
+   */
+  function newSession() {
+    if (sid === null) {
+      document.getElementById("composer-text")?.focus();
+      return;
     }
+    navigate("/chat");
   }
 
   /** 改名/归档：出错就抛给弹窗自己摆人话（403「只有开这个会话的人能改名」等）。 */
