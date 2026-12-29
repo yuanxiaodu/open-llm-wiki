@@ -12,8 +12,6 @@ An open-source, self-hosted knowledge base maintained by an AI agent. Chat with 
 - wiki 存储：Markdown + Git（独立仓库，Obsidian 兼容）
 - 许可：MIT
 
-真实生产 demo：[PM_wiki 部署案例](docs/DEPLOYMENT_CASE_PMWIKI.md)——私有 fork + 书稿阅读器插件，上游核心 + 配置覆盖层即可还原。
-
 ## 特性
 
 - **智能体维护 wiki**：`read` / `search` / `write_page` / `edit_page` / `lint` 等工具，写页自动维护 `index.md` / `log.md` 并提交 Git；`SCHEMA.md` 是 wiki 自己的 schema，跟页面一起跟踪（git 历史/备份）。
@@ -25,23 +23,6 @@ An open-source, self-hosted knowledge base maintained by an AI agent. Chat with 
 - **可配置应用**：`app.toml` 定义站名、描述、页面类型中文名、智能体人设、长文摄入提示词、欢迎语和插件；wiki schema 不在这里。
 - **插件系统**：后端插件包 + 构建期前端入口；默认不启用任何功能插件。
 - **独立 wiki 仓库**：项目代码与知识库数据是两个 Git 仓库；`WIKI_DIR` 可指向任意独立 vault，包括本地 Obsidian vault。
-
-## 架构：两个 Git 仓库
-
-```
-project repo (this repo)                 wiki repo (WIKI_DIR)
-  app/ web/ tests/ scripts/                SCHEMA.md index.md log.md
-  deploy/ docs/ app.toml                   entities/ concepts/ raw/ ...
-        │                                       ▲
-        └──────────── 应用运行时读写 ────────────┘
-```
-
-- **项目仓库**只放代码、配置、部署、文档、`app.toml`。
-- **wiki 仓库**只放页面、`SCHEMA.md`、`index.md`、`log.md`、`raw/`；它有独立提交历史、remote 和备份。
-- `WIKI_CONFIG` 指向项目侧配置；`WIKI_DIR` 指向 wiki 仓库（默认 `DATA_DIR/wiki`）。
-- `SCHEMA.md` 是 wiki 自己的 schema，跟页面一起跟踪（git 历史/备份）；`app.toml` 不生成、不覆盖它。
-
-如果希望应用直接读写本地 Obsidian vault（单机），把 `WIKI_DIR` 指过去即可；多机部署时本地 Obsidian 只作只读镜像（clone 后只 pull 不 push），写入一律经 MCP / 网页，见 [docs/OBSIDIAN.md](docs/OBSIDIAN.md)。
 
 ## 快速开始
 
