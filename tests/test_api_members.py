@@ -149,7 +149,7 @@ def test_reset_login_for_deactivated_member_is_400(client, admin, member):
 def test_permissions_patch_toggles_can_build_wiki(client, admin, member):
     assert client.patch(
         f"/api/members/{member.user_id}/permissions", json={"can_build_wiki": False}
-    ).json() == {"ok": True}
+    ).json() == {"ok": True, "can_build_wiki": False, "can_use_mcp": True}
     row = fetch_one("SELECT can_build_wiki FROM users WHERE id = ?", (member.user_id,))
     assert row["can_build_wiki"] == 0
     listed = next(
@@ -159,10 +159,35 @@ def test_permissions_patch_toggles_can_build_wiki(client, admin, member):
 
     assert client.patch(
         f"/api/members/{member.user_id}/permissions", json={"can_build_wiki": True}
-    ).json() == {"ok": True}
+    ).json() == {"ok": True, "can_build_wiki": True, "can_use_mcp": True}
     assert fetch_one(
         "SELECT can_build_wiki FROM users WHERE id = ?", (member.user_id,)
     )["can_build_wiki"] == 1
+
+
+def test_permissions_patch_mcp_and_partial_updates(client, admin, member):
+    """2026-12-29：permissions 收两个开关，只更新给出的；都不给 400。"""
+    assert client.patch(
+        f"/api/members/{member.user_id}/permissions", json={"can_use_mcp": False}
+    ).json() == {"ok": True, "can_build_wiki": True, "can_use_mcp": False}
+    row = fetch_one(
+        "SELECT can_build_wiki, can_use_mcp FROM users WHERE id = ?", (member.user_id,)
+    )
+    assert (row["can_build_wiki"], row["can_use_mcp"]) == (1, 0)
+    # 双给一起改
+    assert client.patch(
+        f"/api/members/{member.user_id}/permissions",
+        json={"can_build_wiki": False, "can_use_mcp": True},
+    ).json() == {"ok": True, "can_build_wiki": False, "can_use_mcp": True}
+    # 都不给
+    resp = client.patch(f"/api/members/{member.user_id}/permissions", json={})
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "没给要改的权限"
+    # 列表带新列
+    listed = next(
+        u for u in client.get("/api/members").json()["users"] if u["id"] == member.user_id
+    )
+    assert listed["can_use_mcp"] == 1
 
 
 def test_permissions_cannot_target_an_admin(client, admin):

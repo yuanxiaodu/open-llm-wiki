@@ -84,6 +84,7 @@ export function Register() {
         phone: typeof me.phone === "string" ? me.phone : "",
         role: me.role,
         can_build_wiki: me.can_build_wiki !== false,
+        can_use_mcp: me.can_use_mcp !== false,
         // 新字段兜底与 normalizeIdentity 同口径（旧后端缺键：null=不限/无限，0=没用过）
         plugins: Array.isArray(me.plugins) ? me.plugins : null,
         token_quota: typeof me.token_quota === "number" ? me.token_quota : null,

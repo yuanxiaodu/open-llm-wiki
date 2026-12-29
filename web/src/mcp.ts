@@ -95,8 +95,10 @@ export function normalizeCreatedToken(raw: unknown): CreatedToken | null {
 }
 
 /** 拉一次令牌列表（管理员拿到全部，成员拿到自己的——过滤在后端，前端不猜）。 */
-export async function loadMcpTokens(): Promise<ApiToken[]> {
-  return normalizeTokens(await apiGet<unknown>("/api/tokens"));
+export async function loadMcpTokens(scope?: "own"): Promise<ApiToken[]> {
+  // scope=own：管理员也只看自己的（个人设置页）；默认管理员全量、成员自己。
+  const query = scope === "own" ? "?scope=own" : "";
+  return normalizeTokens(await apiGet<unknown>(`/api/tokens${query}`));
 }
 
 /** MCP 接入地址 = 站点 origin + /mcp（origin 末尾的 / 去掉，避免双斜杠）。 */

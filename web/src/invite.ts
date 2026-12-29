@@ -40,6 +40,8 @@ export interface RegisterResponse {
   token_quota?: number | null;
   /** 终身累计已用 token；旧后端缺省按 0。 */
   tokens_used?: number;
+  /** MCP 接入权限；旧后端缺省按 true。 */
+  can_use_mcp?: boolean;
 }
 
 /** 一套表单文案。isReset 留着给页面做别的分支（例如成功后的去向）。 */

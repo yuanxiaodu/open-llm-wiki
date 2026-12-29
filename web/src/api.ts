@@ -31,6 +31,8 @@ export interface Identity {
   role: string;
   /** 能不能摄入材料 / 让智能体改 wiki；只有使用权限的成员为 false。 */
   can_build_wiki: boolean;
+  /** 能不能用 MCP 接入（自签令牌 / Bearer 连接）；被收回的成员为 false。旧数据兜底 true。 */
+  can_use_mcp: boolean;
   /** 该用户可见/可用的插件 id 列表（管理员=全部启用插件）；null=不限（旧数据兜底）。 */
   plugins: string[] | null;
   /** Token 额度；null=无限（管理员恒 null）。用尽后只读保留、禁止新消耗（后端 403 权威）。 */
@@ -59,6 +61,7 @@ export function normalizeIdentity(raw: unknown): Identity | null {
     return null;
   }
   const flag = v.can_build_wiki;
+  const mcpFlag = v.can_use_mcp;
   const plugins = Array.isArray(v.plugins)
     ? v.plugins.filter((item): item is string => typeof item === "string")
     : null;
@@ -70,6 +73,7 @@ export function normalizeIdentity(raw: unknown): Identity | null {
     phone: typeof v.phone === "string" ? v.phone : "",
     role: v.role,
     can_build_wiki: typeof flag === "boolean" ? flag : flag === 0 ? false : true,
+    can_use_mcp: typeof mcpFlag === "boolean" ? mcpFlag : mcpFlag === 0 ? false : true,
     plugins,
     token_quota: typeof quota === "number" && Number.isFinite(quota) ? quota : null,
     tokens_used: typeof used === "number" && Number.isFinite(used) ? used : 0,

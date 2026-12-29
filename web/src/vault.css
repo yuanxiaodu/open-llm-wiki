@@ -1469,6 +1469,13 @@
   gap: 4px 12px;
 }
 
+/* 统一权限组（2026-12-29）：wiki 建设 / MCP 接入 / 各插件模块同列并排。 */
+.user-row .perm-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
 /* 统一生命周期表：重置链接待用的小徽标（主色淡底，与 .pill.on / MCP 徽标同一个调子）。 */
 .user-row .reset-tag {
   margin-left: 8px;
@@ -2120,6 +2127,125 @@
   display: block;
   height: 100%;
   background: #1f7a5c;
+}
+
+/* 个人设置页（2026-12-29，Codex 式）：左设置菜单 + 右具体页面；独立布局不包 AppShell。
+   移动端左菜单收成顶部横向滚动条。复用 .field/.input/.banner/.acts 令牌。 */
+.settings-layout {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  min-height: 100vh;
+  background: var(--bg, #fbfbfa);
+}
+
+.settings-nav {
+  padding: 16px 12px;
+  border-right: 1px solid var(--line, #ececec);
+  background: var(--panel, #f6f6f4);
+}
+
+.settings-back {
+  display: inline-block;
+  margin-bottom: 18px;
+  font-size: 13px;
+  color: var(--text, #1c1917);
+  text-decoration: none;
+}
+
+.settings-back:hover {
+  text-decoration: underline;
+}
+
+.settings-group {
+  margin: 0 0 6px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  color: #8a8a8a;
+}
+
+.settings-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-items a {
+  padding: 7px 8px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  color: var(--text, #1c1917);
+  text-decoration: none;
+}
+
+.settings-items a:hover {
+  background: rgba(28, 25, 23, 0.05);
+}
+
+.settings-items a[aria-current="page"] {
+  background: rgba(15, 118, 110, 0.08);
+  color: #2f5d50;
+  font-weight: 600;
+}
+
+.settings-main {
+  padding: 40px clamp(20px, 6vw, 72px);
+  max-width: 860px;
+}
+
+.settings-main h1 {
+  margin: 0 0 4px;
+  font-size: 24px;
+}
+
+.settings-sub {
+  margin: 0 0 28px;
+  font-size: 13px;
+  color: #8a8a8a;
+}
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 460px;
+}
+
+.settings-form .acts {
+  margin-top: 10px;
+}
+
+@media (max-width: 720px) {
+  .settings-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-nav {
+    border-right: none;
+    border-bottom: 1px solid var(--line, #ececec);
+    padding: 10px 12px;
+  }
+
+  .settings-back {
+    margin-bottom: 8px;
+  }
+
+  .settings-group {
+    display: none;
+  }
+
+  .settings-items {
+    flex-direction: row;
+    overflow-x: auto;
+    gap: 4px;
+  }
+
+  .settings-items a {
+    white-space: nowrap;
+  }
+
+  .settings-main {
+    padding: 24px 16px;
+  }
 }
 
 /* 对话页的会话列表内容（原 .chat .sb 的选择器不在了，统一挪到 shell 下） */

@@ -39,9 +39,13 @@ router = APIRouter()
 
 
 class PermissionBody(BaseModel):
-    """成员建设权限（2026-10-30）：一个开关，摄入与改 wiki 共用。"""
+    """成员能力开关（2026-12-29 起两个，至少给一个）：建设 wiki 与 MCP 接入。
 
-    can_build_wiki: bool
+    只更新给出的字段；插件模块拒绝列表另走 PATCH .../plugins。
+    """
+
+    can_build_wiki: bool | None = None
+    can_use_mcp: bool | None = None
 
 
 class QuotaBody(BaseModel):
@@ -90,6 +94,8 @@ def set_permissions(
 
     管理员恒有权限，不允许被改成受限；这样不会出现"唯一的管理员把自己锁成只读"。
     """
+    if body.can_build_wiki is None and body.can_use_mcp is None:
+        raise HTTPException(400, "没给要改的权限")
     person = conn.execute(
         "SELECT id, role FROM users WHERE id = ?", (user_id,)
     ).fetchone()
@@ -97,11 +103,24 @@ def set_permissions(
         raise HTTPException(404, "没有这个人")
     if person["role"] == "admin":
         raise HTTPException(400, "管理员始终拥有全部权限")
-    conn.execute(
-        "UPDATE users SET can_build_wiki = ? WHERE id = ?",
-        (1 if body.can_build_wiki else 0, user_id),
-    )
-    return {"ok": True}
+    if body.can_build_wiki is not None:
+        conn.execute(
+            "UPDATE users SET can_build_wiki = ? WHERE id = ?",
+            (1 if body.can_build_wiki else 0, user_id),
+        )
+    if body.can_use_mcp is not None:
+        conn.execute(
+            "UPDATE users SET can_use_mcp = ? WHERE id = ?",
+            (1 if body.can_use_mcp else 0, user_id),
+        )
+    row = conn.execute(
+        "SELECT can_build_wiki, can_use_mcp FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
+    return {
+        "ok": True,
+        "can_build_wiki": bool(row["can_build_wiki"]),
+        "can_use_mcp": bool(row["can_use_mcp"]),
+    }
 
 
 @router.patch("/api/members/{user_id}/quota")

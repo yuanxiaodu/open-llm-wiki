@@ -20,6 +20,8 @@ export interface Member {
    * 旧数据没有这一列时按 true 兜底——迁移前所有成员本来都能建设。
    */
   can_build_wiki: boolean;
+  /** MCP 接入权限（2026-12-29）；旧数据缺列按 true 兜底（与建设权限同口径）。 */
+  can_use_mcp: boolean;
   /** Token 额度；null=无限（管理员恒 null）。旧数据缺列按 null 兜底。 */
   token_quota: number | null;
   /** 终身累计已用 token；旧数据缺列按 0 兜底。 */
@@ -112,6 +114,7 @@ export function normalizeMembers(raw: unknown): MembersData {
       last_login_at: strOrNull(u.last_login_at),
       deactivated_at: strOrNull(u.deactivated_at),
       can_build_wiki: bool(u.can_build_wiki, true),
+      can_use_mcp: bool(u.can_use_mcp, true),
       token_quota: numOrNull(u.token_quota),
       tokens_used: num(u.tokens_used),
       denied_plugins: strList(u.denied_plugins),

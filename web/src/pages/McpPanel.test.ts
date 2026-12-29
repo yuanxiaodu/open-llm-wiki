@@ -1,8 +1,7 @@
 // MCP 接入面板的源码钉子（与 wiki-ui.test.ts、members 那组同一路数：没有 jsdom，
 // 也不为一个测试引依赖）。纯函数那一面在 mcp.test.ts 真跑断言；这里钉"跑不起来
-// 但承重"的形状：嵌进管理页「MCP 接入」Tab（tabpanel 保留 id=mcp 锚点）、/mcp 重定向、
-// 三个接口的用法、接入指令面板（常驻指令预览/一键复制指令/可发送给/仅复制令牌）、
-// 吊销二次确认、管理员才打 /api/members。
+// 但承重"的形状：双模式（own=个人设置自助 / admin=管理页全量查看+吊销）、
+// /mcp 重定向到个人设置、三个接口的用法、接入指令面板、吊销二次确认。
 import { describe, expect, it } from "vitest";
 
 import APP from "../App.tsx?raw";
@@ -12,9 +11,9 @@ import MCP_PANEL from "./McpPanel.tsx?raw";
 import MEMBERS_PAGE from "./MembersPage.tsx?raw";
 
 describe("路由与导航：MCP 接入收进管理模块（基础四模块 对话/wiki/日志/管理）", () => {
-  it("/mcp 重定向到 /members#mcp（旧链接可用），不再渲染独立 MCP 页", () => {
+  it("/mcp 重定向到 /settings#mcp（2026-12-29 下放个人），不再渲染独立 MCP 页", () => {
     expect(APP).toContain('path="mcp"');
-    expect(APP).toContain('<Navigate to="/members#mcp" replace />');
+    expect(APP).toContain('<Navigate to="/settings#mcp" replace />');
     expect(APP).not.toContain("McpPage");
     expect(APP).not.toContain("<McpPanel");
   });
@@ -25,11 +24,11 @@ describe("路由与导航：MCP 接入收进管理模块（基础四模块 对�
     expect(APPSHELL).not.toContain('key: "mcp"');
   });
 
-  it("管理页「MCP 接入」Tab 渲染 McpPanel，tabpanel 容器保留 id=mcp 锚点", () => {
+  it("管理页「MCP 管理」Tab 渲染 McpPanel mode=admin，tabpanel 保留 id=mcp 锚点", () => {
     expect(MEMBERS_PAGE).toContain('import { McpPanel } from "./McpPanel.tsx";');
-    expect(MEMBERS_PAGE).toContain("<McpPanel />");
-    expect(MEMBERS_PAGE).toContain('{ key: "mcp", label: "MCP 接入", panelId: "mcp" }');
-    expect(MEMBERS_PAGE).toContain('{tab === "mcp" && <McpPanel />}');
+    expect(MEMBERS_PAGE).toContain('<McpPanel mode="admin" />');
+    expect(MEMBERS_PAGE).toContain('{ key: "mcp", label: "MCP 管理", panelId: "mcp" }');
+    expect(MEMBERS_PAGE).toContain('{tab === "mcp" && <McpPanel mode="admin" />}');
   });
 
   it("落 /members#mcp 激活 MCP Tab（深链替代旧的 scrollIntoView）", () => {
@@ -46,36 +45,39 @@ describe("路由与导航：MCP 接入收进管理模块（基础四模块 对�
     expect(MCP_PANEL).toContain('id="mcp-tokens-title"');
   });
 
-  it("文案是管理员口径：管理员签发/管理令牌，不再讲成员自助", () => {
-    expect(MCP_PANEL).toContain("归属用户");
-    expect(MCP_PANEL).toContain("管理员专属");
-    expect(MCP_PANEL).not.toContain("成员自助");
-    expect(MCP_PANEL).not.toContain("所有登录用户");
-    expect(MCP_PANEL).not.toContain("我的令牌");
+  it("双模式（2026-12-29）：own 自助签发 / admin 只看不签；代签退场", () => {
+    expect(MCP_PANEL).toContain('export function McpPanel({ mode }: { mode: "own" | "admin" })');
+    // own：签发表单 + 指令套件；admin：无签发表单，只有全量说明
+    expect(MCP_PANEL).toContain('{mode === "own" && canMcp && (');
+    expect(MCP_PANEL).toContain('{mode === "admin" && (');
+    expect(MCP_PANEL).toContain("签发在各自的");
+    // 代签下拉/数字输入退场；也不再拉 /api/members
+    expect(MCP_PANEL).not.toContain("归属用户");
+    expect(MCP_PANEL).not.toContain("userPick");
+    expect(MCP_PANEL).not.toContain('apiGet<unknown>("/api/members")');
+    // MCP 权限被收回：横幅 + 隐藏签发表单
+    expect(MCP_PANEL).toContain("me?.can_use_mcp !== false");
+    expect(MCP_PANEL).toContain("MCP 接入已被管理员收回");
   });
 });
 
 describe("三个接口的用法（契约：app/routers/api/tokens.py）", () => {
   it("列表走 loadMcpTokens（GET /api/tokens + 归一化），不自己 fetch", () => {
-    expect(MCP_PANEL).toContain("loadMcpTokens()");
-    expect(MCP).toContain('apiGet<unknown>("/api/tokens")');
+    expect(MCP_PANEL).toContain('loadMcpTokens(mode === "own" ? "own" : undefined)');
+    expect(MCP).toContain("/api/tokens${query}");
     expect(MCP_PANEL).not.toContain("fetch(");
   });
 
-  it("签发是 JSON POST /api/tokens；给自己不传 user_id，给他人管理员才传", () => {
-    expect(MCP_PANEL).toContain('apiPost<unknown>("/api/tokens", body)');
-    expect(MCP_PANEL).toContain("if (target !== null && target !== meId) body.user_id = target;");
-    expect(MCP_PANEL).toContain("if (!isAdmin) return null;");
+  it("签发是 JSON POST /api/tokens，只给自己（不传 user_id，管理员同口径）", () => {
+    expect(MCP_PANEL).toContain('apiPost<unknown>("/api/tokens", { name: label })');
+    expect(MCP_PANEL).not.toContain("user_id:");
   });
 
   it("吊销是 DELETE /api/tokens/{id}", () => {
     expect(MCP_PANEL).toContain("apiDelete<{ ok: boolean }>(`/api/tokens/${revokeTarget.id}`)");
   });
 
-  it("用户下拉走现成的 /api/members，且只有管理员才打；没有新造后端接口", () => {
-    expect(MCP_PANEL).toContain('apiGet<unknown>("/api/members")');
-    expect(MCP_PANEL).toContain("if (!isAdmin) return;");
-    // 除 /api/tokens* 与 /api/members 外不碰别的接口
+  it("除 /api/tokens* 外不碰别的接口", () => {
     expect(MCP_PANEL).not.toContain("/api/wiki/sync");
     expect(MCP_PANEL).not.toContain("/api/admin/");
   });

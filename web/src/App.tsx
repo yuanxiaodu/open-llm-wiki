@@ -12,6 +12,7 @@ import { Chat } from "./pages/Chat.tsx";
 import { LogPage } from "./pages/LogPage.tsx";
 import { Login } from "./pages/Login.tsx";
 import { MembersPage } from "./pages/MembersPage.tsx";
+import { SettingsPage } from "./pages/SettingsPage.tsx";
 import { Register } from "./pages/Register.tsx";
 import { VersionsPage } from "./pages/VersionsPage.tsx";
 import { SourcePage } from "./pages/SourcePage.tsx";
@@ -32,7 +33,8 @@ import { WikiVault } from "./pages/WikiVault.tsx";
 //                      （构建期注册在 web/src/plugins.ts；被收回者深链落 catch-all 回 /）
 //   /log              改动日志            —— 仅管理员（非管理员由页面按 403 渲染人话页）
 //   /members          管理与设置          —— 要身份（非管理员由页面按 403 渲染人话）
-//   /mcp              重定向到管理模块的 MCP 接入块（/members#mcp）—— 旧链接兼容
+//   /settings         个人设置（Codex 式左菜单+右页面）—— 要身份；独立布局不包 AppShell
+//   /mcp              重定向到个人设置的 MCP 接入节（/settings#mcp）—— 旧链接兼容
 //   其余路径          一律回 /（登录守卫再决定去不去 /login）
 //
 // 已登录页面不再有全局顶栏：Chat/WikiVault 各自把内容包进 <AppShell>；日志/成员在
@@ -148,8 +150,11 @@ export function App() {
               </AppShell>
             }
           />
-          {/* 旧 /mcp 链接：MCP 接入现在是管理模块第四块，重定向保住旧书签。 */}
-          <Route path="mcp" element={<Navigate to="/members#mcp" replace />} />
+          {/* 个人设置（2026-12-29，Codex 式左菜单+右页面）：账户菜单各项落这里。
+              独立布局不包 AppShell（设置菜单不是应用导航）。 */}
+          <Route path="settings" element={<SettingsPage />} />
+          {/* 旧 /mcp 链接：MCP 接入下放个人设置页，重定向保住旧书签。 */}
+          <Route path="mcp" element={<Navigate to="/settings#mcp" replace />} />
         </Route>
 
         {/* 配置还没回来时先等：直接打开插件深链（如插件页面）不应该被提前踢回 /。

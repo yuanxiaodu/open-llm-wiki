@@ -32,7 +32,8 @@ import type { ChatVisibility, Invite, Member, MembersData, SiteSettings } from "
 //     邀请成「已邀请」行（操作=作废），reset 邀请不成行、在对应成员行摆
 //     「重置链接待用」徽标；已使用/已作废的邀请不进表（历史归管理员日志）。
 //     顶部「添加成员」表单照旧：姓名 → POST invites → 一次性链接面板。
-//   - **MCP 接入**：渲染 McpPanel；tabpanel 容器保留 id="mcp" 锚点，
+//   - **MCP 管理**：渲染 McpPanel mode="admin"（看所有人的令牌并可吊销；签发在
+//     个人设置页，管理员也只签自己的）；tabpanel 容器保留 id="mcp" 锚点，
 //     旧 /mcp 重定向到 /members#mcp，落地由 hash 深链激活本 Tab（锚点滚动做法退场）。
 //   - **站点设置**：对话可见范围（all / own），改完立刻生效。
 //
@@ -50,7 +51,7 @@ import type { ChatVisibility, Invite, Member, MembersData, SiteSettings } from "
 // 2026-12-28 人员表新增两列：**Token 额度**（已用/额度 + 「调整」弹窗，以百万 token
 // 为单位；「用量清零」在操作列，确认弹窗后 POST usage/reset）与**模块**（站点启用的
 // 每个插件一颗 checkbox，整组 denied 列表 PATCH）。管理员行额度恒「无限」、模块
-// 「全部模块」不可改；停用行两列都是「—」；站点没启用插件时模块列整列「—」。
+// 「全部权限」不可改；停用行「—」。权限与模块同列：wiki 建设 / MCP 接入 / 各启用插件。
 
 type ModalState =
   | { kind: "remove"; member: Member }
@@ -69,7 +70,7 @@ type AdminTab = "people" | "mcp" | "settings";
 /** MCP 面板的 tabpanel 容器保留 id="mcp"：/members#mcp 深链落点。 */
 const ADMIN_TABS: TabItem[] = [
   { key: "people", label: "人员" },
-  { key: "mcp", label: "MCP 接入", panelId: "mcp" },
+  { key: "mcp", label: "MCP 管理", panelId: "mcp" },
   { key: "settings", label: "站点设置" },
 ];
 
@@ -78,17 +79,18 @@ function originOf(): string {
   return window.location.origin;
 }
 
-/** 成员列表里把某个人的 can_build_wiki 改成 value（乐观更新与失败回滚共用）。 */
-function withPermission(
+/** 成员列表里把某个人的能力开关改成 value（乐观更新与失败回滚共用）。 */
+function withFlag(
   data: MembersData | null,
   id: number,
+  key: "can_build_wiki" | "can_use_mcp",
   value: boolean,
 ): MembersData | null {
   if (data === null) return null;
   return {
     ...data,
     users: data.users.map((member) =>
-      member.id === id ? { ...member, can_build_wiki: value } : member,
+      member.id === id ? { ...member, [key]: value } : member,
     ),
   };
 }
@@ -338,27 +340,32 @@ export function MembersPage() {
   }
 
   /**
-   * 成员「可建设 wiki」开关。先乐观改（开关必须跟手），失败回滚并挂横幅——
-   * 403/400 的人话由后端给（管理员那行压根没有开关，正常点不出来）。
+   * 成员能力开关（可建设 wiki / MCP 接入，2026-12-29 统一权限组）。先乐观改
+   * （开关必须跟手），失败回滚并挂横幅——403/400 的人话由后端给（管理员那行
+   * 压根没有开关，正常点不出来）。PATCH 只交改的那一个键。
    */
-  async function togglePermission(member: Member) {
+  async function toggleFlag(member: Member, key: "can_build_wiki" | "can_use_mcp") {
     if (permissionBusy !== null) return;
-    const next = !member.can_build_wiki;
+    const next = !member[key];
     setPermissionBusy(member.id);
     setNotice(null);
-    setData((prev) => withPermission(prev, member.id, next));
+    setData((prev) => withFlag(prev, member.id, key, next));
     try {
       await apiPatch<{ ok: boolean }>(`/api/members/${member.id}/permissions`, {
-        can_build_wiki: next,
+        [key]: next,
       });
       setNotice({
         level: "ok",
-        text: next
-          ? `${member.name} 现在可以建设 wiki。`
-          : `${member.name} 现在只能使用 wiki。`,
+        text: key === "can_build_wiki"
+          ? next
+            ? `${member.name} 现在可以建设 wiki。`
+            : `${member.name} 现在只能使用 wiki。`
+          : next
+            ? `${member.name} 的 MCP 接入已恢复。`
+            : `${member.name} 的 MCP 接入已收回。`,
       });
     } catch (e) {
-      setData((prev) => withPermission(prev, member.id, member.can_build_wiki));
+      setData((prev) => withFlag(prev, member.id, key, member[key]));
       setNotice({ level: "err", text: errText(e, "权限没改成") });
     } finally {
       setPermissionBusy(null);
@@ -537,9 +544,8 @@ export function MembersPage() {
                       <tr>
                         <th scope="col">姓名</th>
                         <th scope="col">状态</th>
-                        <th scope="col">建设权限</th>
+                        <th scope="col">权限与模块</th>
                         <th scope="col">Token 额度</th>
-                        <th scope="col">模块</th>
                         <th scope="col">操作</th>
                       </tr>
                     </thead>
@@ -597,51 +603,39 @@ export function MembersPage() {
                               ) : row.off ? (
                                 <span className="muted">—</span>
                               ) : (
-                                <label
-                                  className="perm-toggle"
-                                  title={
-                                    user.can_build_wiki
-                                      ? "关闭后只能查询、搜索、阅读；不能摄入材料或改/删已有页（查询结果仍可整理成查询/对照/摘要页）"
-                                      : "打开后可以摄入材料、让智能体建/改/删 wiki 页"
-                                  }
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={user.can_build_wiki}
-                                    disabled={permissionBusy === user.id}
-                                    onChange={() => void togglePermission(user)}
-                                  />
-                                  可建设 wiki
-                                </label>
-                              )}
-                            </td>
-                            <td>
-                              {row.isAdmin ? (
-                                <span className="muted">无限</span>
-                              ) : row.off ? (
-                                <span className="muted">—</span>
-                              ) : (
-                                <span className="quota-cell">
-                                  {quotaLabel(user)}
-                                  <button
-                                    type="button"
-                                    className="btn mini"
-                                    onClick={() => openQuota(user)}
+                                <span className="perm-group">
+                                  <label
+                                    className="perm-toggle"
+                                    title={
+                                      user.can_build_wiki
+                                        ? "关闭后只能查询、搜索、阅读；不能摄入材料或改/删已有页（查询结果仍可整理成查询/对照/摘要页）"
+                                        : "打开后可以摄入材料、让智能体建/改/删 wiki 页"
+                                    }
                                   >
-                                    调整
-                                  </button>
-                                </span>
-                              )}
-                            </td>
-                            <td>
-                              {sitePlugins.length === 0 ? (
-                                <span className="muted">—</span>
-                              ) : row.isAdmin ? (
-                                <span className="muted">全部模块</span>
-                              ) : row.off ? (
-                                <span className="muted">—</span>
-                              ) : (
-                                <span className="plugin-toggles">
+                                    <input
+                                      type="checkbox"
+                                      checked={user.can_build_wiki}
+                                      disabled={permissionBusy === user.id}
+                                      onChange={() => void toggleFlag(user, "can_build_wiki")}
+                                    />
+                                    可建设 wiki
+                                  </label>
+                                  <label
+                                    className="perm-toggle"
+                                    title={
+                                      user.can_use_mcp
+                                        ? "关闭后既有 MCP 令牌立刻失效、不能新签；恢复后令牌复活"
+                                        : "打开后可以自助签发 MCP 令牌、用 Bearer 连接"
+                                    }
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={user.can_use_mcp}
+                                      disabled={permissionBusy === user.id}
+                                      onChange={() => void toggleFlag(user, "can_use_mcp")}
+                                    />
+                                    MCP 接入
+                                  </label>
                                   {sitePlugins.map((plugin) => (
                                     <label
                                       className="perm-toggle"
@@ -661,6 +655,24 @@ export function MembersPage() {
                                       {plugin.name}
                                     </label>
                                   ))}
+                                </span>
+                              )}
+                            </td>
+                            <td>
+                              {row.isAdmin ? (
+                                <span className="muted">无限</span>
+                              ) : row.off ? (
+                                <span className="muted">—</span>
+                              ) : (
+                                <span className="quota-cell">
+                                  {quotaLabel(user)}
+                                  <button
+                                    type="button"
+                                    className="btn mini"
+                                    onClick={() => openQuota(user)}
+                                  >
+                                    调整
+                                  </button>
                                 </span>
                               )}
                             </td>
@@ -703,7 +715,7 @@ export function MembersPage() {
             </section>
           )}
 
-          {tab === "mcp" && <McpPanel />}
+          {tab === "mcp" && <McpPanel mode="admin" />}
 
           {tab === "settings" && (
             <section className="paper-section" aria-labelledby="settings-title">

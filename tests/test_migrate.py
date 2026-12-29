@@ -36,6 +36,8 @@ def test_migration_shape(client):
     # 0015：按用户 token 额度（默认 100M/0）+ 账本 + 插件拒绝列表。
     assert {"token_quota", "tokens_used"} <= cols
     assert {"token_usage", "user_plugin_denials"} <= names
+    # 0016：按用户 MCP 接入权限（默认开放）。
+    assert "can_use_mcp" in cols
     conn.close()
 
 

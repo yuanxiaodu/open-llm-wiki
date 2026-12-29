@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { ApiError, apiDelete, apiGet, apiPost, errText } from "../api.ts";
+import { ApiError, apiDelete, apiPost, errText } from "../api.ts";
 import { useIdentity } from "../useIdentity.ts";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { Modal } from "../components/Modal.tsx";
-import { normalizeMembers } from "../members.ts";
-import type { Member } from "../members.ts";
 import { useSiteConfig } from "../site.ts";
 import {
   TOKEN_NAME_MAX,
@@ -20,28 +18,21 @@ import {
 } from "../mcp.ts";
 import type { ApiToken } from "../mcp.ts";
 
-// MCP 接入面板（管理页 /members 的「MCP 接入」Tab，锚点 /members#mcp，管理员专属）：
-// 接入指令面板（常驻指令预览 + 可发送给；签发后一键复制填原文）+ 令牌管理。
+// MCP 接入面板，双模式（2026-12-29 信息架构改版）：
+//
+// - mode="own"：个人设置页 /settings#mcp 的「MCP 接入」节。**人人自助**：签发/吊销
+//   自己的令牌 + 接入指令套件（常驻指令预览 + 一键复制 + 可发送给芯片）。管理员也
+//   只在这里签自己的——代签退场。MCP 权限被收回时顶横幅、隐藏签发表单。
+// - mode="admin"：管理页 /members#mcp 的「MCP 管理」tab。查看**所有人**的令牌
+//   （签发/最近使用/吊销状态）并可吊销任意一张；**没有签发表单**（签发在个人设置）。
 //
 // B 方案（2026-12-26）：wiki 只留在服务器，外部客户端（DSH / Claude / Cursor 等）经
 // streamable HTTP + Bearer 令牌连 /mcp；MCP 里的身份与权限就是令牌归属者在网页上的
-// 那套（后端 access 一处判据）。
-//
-// 2026-12-26 信息架构裁定：基础四模块只有 对话/wiki/日志/管理，MCP 接入收进管理模块。
-// 本面板嵌在 MembersPage 里，由管理员签发/管理令牌（可给自己或他人签）；旧 /mcp
-// 路由重定向到 /members#mcp。管理员闸在页面层（MembersPage 真打接口按 403 拦），
-// 面板不再自带整页外壳与 h1。
-//
-// 2026-12-27 接入指令（参照百炼一键接入形态）：常驻指令预览（占位符）+ 主按钮
-// 「一键复制指令」+「可发送给」常见智能体芯片；次按钮「仅复制令牌」。指令是通用
-// 自述式（介绍服务 + 连接参数 + 使用规矩），由各智能体自行按自己的方式配置；
-// 手动配置区退场（地址/配置都在指令里，常驻展示只是噪音）。
-//
-// 令牌操作的 403/404 仍由后端给（信封里就是人话，errText 原样摆横幅）。成员列表走
-// 现成的 /api/members（管理员专属）；那一趟挂了不拖黑令牌表，退回 user_id 数字输入。
+// 那套（后端 access 一处判据，含 can_use_mcp 闸）。
 //
 // 令牌原文只在签发响应里出现一次（库里只存哈希）：一次性面板 + 复制（clipboard.ts
-// 的 HTTP 回退），与邀请链接同一条纪律。吊销走 Modal 二次确认。
+// 的 HTTP 回退），与邀请链接同一条纪律。吊销走 Modal 二次确认。403/404 的人话由
+// 后端信封给，errText 原样摆横幅。
 
 interface NewTokenPanel {
   name: string;
@@ -53,24 +44,17 @@ function originOf(): string {
   return window.location.origin;
 }
 
-export function McpPanel() {
+export function McpPanel({ mode }: { mode: "own" | "admin" }) {
   const me = useIdentity();
   const meId = me?.id ?? null;
-  const isAdmin = me?.role === "admin";
   // MCP 服务名来自站点配置（app.toml [mcp] server_name）：套件标题/配置键/前缀跟着它。
   const serverName = useSiteConfig().mcp_server_name;
+  const canMcp = me?.can_use_mcp !== false;
 
   const [tokens, setTokens] = useState<ApiToken[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<{ level: "ok" | "err"; text: string } | null>(null);
-
-  /** 管理员的"给他人签"下拉数据；null = 没取到（退回数字输入，不挡面板）。 */
-  const [users, setUsers] = useState<Member[] | null>(null);
-  /** 下拉选中的用户 id（字符串）；"" = 给自己。 */
-  const [userPick, setUserPick] = useState("");
-  /** 成员列表不可用时的兜底：直接填 user_id 数字。 */
-  const [userIdInput, setUserIdInput] = useState("");
 
   const [name, setName] = useState("");
   const [creating, setCreating] = useState(false);
@@ -89,7 +73,9 @@ export function McpPanel() {
     setLoading(true);
     setError("");
     try {
-      const list = await loadMcpTokens();
+      // own：管理员也只看自己的；admin：全量（成员打 admin 模式只会出现在管理页，
+      // 页面层已有管理员闸）。
+      const list = await loadMcpTokens(mode === "own" ? "own" : undefined);
       if (seq.current !== my) return;
       setTokens(list);
     } catch (e) {
@@ -100,7 +86,7 @@ export function McpPanel() {
     } finally {
       if (seq.current === my) setLoading(false);
     }
-  }, []);
+  }, [mode]);
 
   useEffect(() => {
     void load();
@@ -108,24 +94,6 @@ export function McpPanel() {
       seq.current += 1;
     };
   }, [load]);
-
-  // 管理员才打 /api/members（非管理员打它只会挨 403，不摆点了必挨骂的请求）。
-  // 只还在职的进下拉：给停用的人签令牌，后端也是 404。
-  useEffect(() => {
-    if (!isAdmin) return;
-    let alive = true;
-    apiGet<unknown>("/api/members")
-      .then((raw) => {
-        if (!alive) return;
-        setUsers(normalizeMembers(raw).users.filter((u) => u.deactivated_at === null));
-      })
-      .catch(() => {
-        if (alive) setUsers(null);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [isAdmin]);
 
   const url = mcpUrl(originOf());
 
@@ -170,15 +138,6 @@ export function McpPanel() {
     }
   }
 
-  /** 管理员"给谁签"：下拉选中的 id；列表不可用时读数字输入。空/坏值 = 给自己。 */
-  function targetUserId(): number | null {
-    if (!isAdmin) return null;
-    const raw = users !== null ? userPick : userIdInput.trim();
-    if (raw === "") return null;
-    const n = Number(raw);
-    return Number.isFinite(n) && n > 0 ? n : null;
-  }
-
   async function createToken(e: FormEvent) {
     e.preventDefault();
     const label = name.trim();
@@ -186,11 +145,8 @@ export function McpPanel() {
     setCreating(true);
     setNotice(null);
     try {
-      const target = targetUserId();
-      const body: { name: string; user_id?: number } = { name: label };
-      // 给自己签不传 user_id；给他人签才传（后端校验管理员身份，403 的人话直接摆横幅）。
-      if (target !== null && target !== meId) body.user_id = target;
-      const got = normalizeCreatedToken(await apiPost<unknown>("/api/tokens", body));
+      // 只给自己签（2026-12-29 起管理员同口径）：不传 user_id。
+      const got = normalizeCreatedToken(await apiPost<unknown>("/api/tokens", { name: label }));
       if (got === null) throw new Error("签发响应里没有令牌原文");
       setName("");
       setPanel({ name: got.name, token: got.token });
@@ -234,7 +190,13 @@ export function McpPanel() {
         </div>
       )}
 
-      {panel !== null && (
+      {mode === "own" && !canMcp && (
+        <div className="banner err" role="alert">
+          MCP 接入已被管理员收回：既有令牌暂时失效，也不能新签；找管理员开通后恢复。
+        </div>
+      )}
+
+      {mode === "own" && panel !== null && (
         <section className="token-panel mcp-connect" aria-label="一次性令牌">
           <div className="token-head">
             <strong>「{panel.name}」的令牌</strong>
@@ -265,82 +227,59 @@ export function McpPanel() {
         </section>
       )}
 
-      <section aria-label="指令预览">
-        <p className="send-to">
-          <span className="setting-note">可发送给</span>
-          {["DSH", "Claude Code", "Cursor", "Codex", "Qoder"].map((n) => (
-            <span key={n} className="pill mini">{n}</span>
-          ))}
-          <span className="setting-note">等任何支持 MCP 的智能体</span>
-        </p>
-        <h4 className="mcp-preview-title">指令预览</h4>
-        <pre className="mcp-config mcp-kit-preview">
-          <code>{agentConnectionKit(url, "<令牌>", serverName)}</code>
-        </pre>
-      </section>
+      {mode === "own" && (
+        <section aria-label="指令预览">
+          <p className="send-to">
+            <span className="setting-note">可发送给</span>
+            {["DSH", "Claude Code", "Cursor", "Codex", "Qoder"].map((n) => (
+              <span key={n} className="pill mini">{n}</span>
+            ))}
+            <span className="setting-note">等任何支持 MCP 的智能体</span>
+          </p>
+          <h4 className="mcp-preview-title">指令预览</h4>
+          <pre className="mcp-config mcp-kit-preview">
+            <code>{agentConnectionKit(url, "<令牌>", serverName)}</code>
+          </pre>
+        </section>
+      )}
 
       <section aria-labelledby="mcp-tokens-title">
         <h3 id="mcp-tokens-title">
           令牌<span className="count">{tokens.length} 张</span>
         </h3>
-        <form className="inline-form" onSubmit={(e) => void createToken(e)}>
-          <label className="sr" htmlFor="token-name">
-            令牌名称
-          </label>
-          <input
-            id="token-name"
-            className="input"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="令牌名称（如：家里 DSH）"
-            maxLength={TOKEN_NAME_MAX}
-          />
-          {isAdmin &&
-            (users !== null ? (
-              <>
-                <label className="sr" htmlFor="token-user">
-                  归属用户
-                </label>
-                <select
-                  id="token-user"
-                  className="input"
-                  value={userPick}
-                  onChange={(e) => setUserPick(e.target.value)}
-                >
-                  <option value="">我自己{me ? `（${me.name}）` : ""}</option>
-                  {users.map((u) => (
-                    <option key={u.id} value={String(u.id)}>
-                      {u.name}
-                    </option>
-                  ))}
-                </select>
-              </>
-            ) : (
-              <>
-                <label className="sr" htmlFor="token-user-id">
-                  归属用户 id
-                </label>
-                <input
-                  id="token-user-id"
-                  className="input"
-                  value={userIdInput}
-                  onChange={(e) => setUserIdInput(e.target.value)}
-                  placeholder="归属用户 id（留空 = 自己）"
-                  inputMode="numeric"
-                />
-              </>
-            ))}
-          <button
-            type="submit"
-            className="btn pri"
-            disabled={creating || !validTokenName(name)}
-          >
-            {creating ? "签发中…" : "签发令牌"}
-          </button>
-        </form>
+        {mode === "admin" && (
+          <p className="setting-note">
+            这里是所有人的令牌签发与使用情况，可吊销任意一张；签发在各自的
+            「个人设置 → MCP 接入」（管理员也只签自己的）。
+          </p>
+        )}
+        {mode === "own" && canMcp && (
+          <form className="inline-form" onSubmit={(e) => void createToken(e)}>
+            <label className="sr" htmlFor="token-name">
+              令牌名称
+            </label>
+            <input
+              id="token-name"
+              className="input"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="令牌名称（如：家里 DSH）"
+              maxLength={TOKEN_NAME_MAX}
+            />
+            <button
+              type="submit"
+              className="btn pri"
+              disabled={creating || !validTokenName(name)}
+            >
+              {creating ? "签发中…" : "签发令牌"}
+            </button>
+          </form>
+        )}
         {tokens.length === 0 ? (
           <p className="muted member-empty">
-            还没有令牌。签一张，把原文填进客户端配置的 Authorization 头。
+            {mode === "own"
+              ? "还没有令牌。签一张，把原文填进客户端配置的 Authorization 头。"
+              : "还没有人签发过令牌。"}
           </p>
         ) : (
           <div className="table-scroll">

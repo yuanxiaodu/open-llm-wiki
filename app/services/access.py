@@ -47,6 +47,16 @@ def can_build_wiki(user) -> bool:
     return bool(_field(user, "can_build_wiki", 1))
 
 
+def can_use_mcp(user) -> bool:
+    """能不能用 MCP 接入（自助签发令牌 / Bearer 连接）。管理员恒 true。
+
+    收回期间既有令牌验真失败（api_tokens.verify 一处闸），恢复即复活。
+    """
+    if is_admin(user):
+        return True
+    return bool(_field(user, "can_use_mcp", 1))
+
+
 def chat_visibility(conn: sqlite3.Connection) -> str:
     return get_chat_visibility(conn)
 
@@ -137,6 +147,7 @@ def identity_payload(user, conn: sqlite3.Connection | None = None) -> dict:
         "phone": str(_field(user, "phone", "")),
         "role": str(_field(user, "role", "member")),
         "can_build_wiki": _flag(user, "can_build_wiki"),
+        "can_use_mcp": _flag(user, "can_use_mcp"),
         "plugins": plugins,
         "token_quota": state["token_quota"],
         "tokens_used": state["tokens_used"],

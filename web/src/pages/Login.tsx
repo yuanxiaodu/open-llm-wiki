@@ -24,6 +24,7 @@ interface LoginResponse {
   plugins?: string[] | null;
   token_quota?: number | null;
   tokens_used?: number;
+  can_use_mcp?: boolean;
 }
 
 export function Login() {
@@ -50,6 +51,7 @@ export function Login() {
         phone: typeof me.phone === "string" ? me.phone : "",
         role: me.role,
         can_build_wiki: me.can_build_wiki !== false,
+        can_use_mcp: me.can_use_mcp !== false,
         // 登录是 SPA navigate（不整页刷新），按用户的插件列表与额度只能随身份 payload
         // 进来；缺键兜底与 normalizeIdentity 同口径（null=不限/无限，0=没用过）。
         plugins: Array.isArray(me.plugins) ? me.plugins : null,

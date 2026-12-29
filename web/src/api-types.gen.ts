@@ -376,12 +376,12 @@ export interface paths {
   "/api/tokens": {
     /**
      * List Tokens
-     * @description 管理员看全部；成员只看自己的。不含原文/哈希。
+     * @description 管理员默认看全部；scope=own 强制只看自己的（个人设置页用）。成员恒自己的。
      */
     get: operations["list_tokens_api_tokens_get"];
     /**
      * Create Token
-     * @description 签一张令牌。成员只能给自己签；管理员可传 user_id 给他人签。
+     * @description 签一张令牌，只能给自己签（管理员同口径）。MCP 权限被收回 → 403。
      */
     post: operations["create_token_api_tokens_post"];
   };
@@ -657,11 +657,15 @@ export interface components {
     };
     /**
      * PermissionBody
-     * @description 成员建设权限（2026-10-30）：一个开关，摄入与改 wiki 共用。
+     * @description 成员能力开关（2026-12-29 起两个，至少给一个）：建设 wiki 与 MCP 接入。
+     *
+     * 只更新给出的字段；插件模块拒绝列表另走 PATCH .../plugins。
      */
     PermissionBody: {
       /** Can Build Wiki */
-      can_build_wiki: boolean;
+      can_build_wiki?: boolean | null;
+      /** Can Use Mcp */
+      can_use_mcp?: boolean | null;
     };
     /**
      * PluginsBody
@@ -1810,9 +1814,14 @@ export interface operations {
   };
   /**
    * List Tokens
-   * @description 管理员看全部；成员只看自己的。不含原文/哈希。
+   * @description 管理员默认看全部；scope=own 强制只看自己的（个人设置页用）。成员恒自己的。
    */
   list_tokens_api_tokens_get: {
+    parameters: {
+      query?: {
+        scope?: string;
+      };
+    };
     responses: {
       /** @description Successful Response */
       200: {
@@ -1820,11 +1829,17 @@ export interface operations {
           "application/json": unknown;
         };
       };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
   };
   /**
    * Create Token
-   * @description 签一张令牌。成员只能给自己签；管理员可传 user_id 给他人签。
+   * @description 签一张令牌，只能给自己签（管理员同口径）。MCP 权限被收回 → 403。
    */
   create_token_api_tokens_post: {
     requestBody: {

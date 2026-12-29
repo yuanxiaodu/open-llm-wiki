@@ -17,6 +17,7 @@ import secrets
 import sqlite3
 
 from ..db import utcnow
+from . import access
 
 TOKEN_PREFIX = "pmw_"
 NAME_MAX = 60
@@ -78,6 +79,10 @@ def verify(conn: sqlite3.Connection, raw: str) -> sqlite3.Row | None:
         (token_hash(raw),),
     ).fetchone()
     if row is None:
+        return None
+    # MCP 接入权限闸（2026-12-29）：被收回期间令牌一律验真失败——MCP 与 REST
+    # Bearer 共用 verify 这一道口，一处覆盖两面。恢复权限后令牌复活（行没删）。
+    if not access.can_use_mcp(row):
         return None
     try:
         conn.execute(

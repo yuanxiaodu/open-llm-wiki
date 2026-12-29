@@ -156,6 +156,7 @@ function member(over: Partial<Member> = {}): Member {
     id: 2,
     name: "张三",
     phone: "",
+    can_use_mcp: true,
     role: "member",
     created_at: "2026-10-01T00:00:00+00:00",
     last_login_at: null,

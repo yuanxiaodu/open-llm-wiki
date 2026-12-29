@@ -115,13 +115,13 @@ describe("normalizeIdentity / canBuildWiki：旧数据不把所有人锁成只�
     expect(normalizeIdentity({ id: 1, name: "张三", role: "member", can_build_wiki: false })).toEqual(
       {
         id: 1, name: "张三", role: "member", can_build_wiki: false,
-        phone: "", plugins: null, token_quota: null, tokens_used: 0,
+        phone: "", can_use_mcp: true, plugins: null, token_quota: null, tokens_used: 0,
       },
     );
     expect(normalizeIdentity({ id: 1, name: "张三", role: "admin", can_build_wiki: true })).toEqual(
       {
         id: 1, name: "张三", role: "admin", can_build_wiki: true,
-        phone: "", plugins: null, token_quota: null, tokens_used: 0,
+        phone: "", can_use_mcp: true, plugins: null, token_quota: null, tokens_used: 0,
       },
     );
   });
@@ -132,6 +132,7 @@ describe("normalizeIdentity / canBuildWiki：旧数据不把所有人锁成只�
       id: 2,
       name: "李四",
       phone: "",
+      can_use_mcp: true,
       role: "member",
       can_build_wiki: true,
       plugins: null,
@@ -157,15 +158,15 @@ describe("normalizeIdentity / canBuildWiki：旧数据不把所有人锁成只�
     expect(canBuildWiki(null)).toBe(false);
     expect(canBuildWiki({
       id: 1, name: "管理员", role: "admin", can_build_wiki: false,
-      phone: "", plugins: null, token_quota: null, tokens_used: 0,
+      phone: "", can_use_mcp: true, plugins: null, token_quota: null, tokens_used: 0,
     })).toBe(true);
     expect(canBuildWiki({
       id: 2, name: "成员", role: "member", can_build_wiki: true,
-      phone: "", plugins: null, token_quota: null, tokens_used: 0,
+      phone: "", can_use_mcp: true, plugins: null, token_quota: null, tokens_used: 0,
     })).toBe(true);
     expect(canBuildWiki({
       id: 2, name: "成员", role: "member", can_build_wiki: false,
-      phone: "", plugins: null, token_quota: null, tokens_used: 0,
+      phone: "", can_use_mcp: true, plugins: null, token_quota: null, tokens_used: 0,
     })).toBe(false);
   });
 });
@@ -176,6 +177,7 @@ describe("normalizeIdentity：额度/模块新字段兜底（2026-12-28，旧数
       id: 2,
       name: "李四",
       phone: "",
+      can_use_mcp: true,
       role: "member",
       can_build_wiki: true,
       plugins: null,
@@ -190,7 +192,7 @@ describe("normalizeIdentity：额度/模块新字段兜底（2026-12-28，旧数
       plugins: ["book"], token_quota: 100_000_000, tokens_used: 1_500_000,
     })).toEqual({
       id: 3, name: "王五", role: "member", can_build_wiki: true,
-      phone: "", plugins: ["book"], token_quota: 100_000_000, tokens_used: 1_500_000,
+      phone: "", can_use_mcp: true, plugins: ["book"], token_quota: 100_000_000, tokens_used: 1_500_000,
     });
   });
 

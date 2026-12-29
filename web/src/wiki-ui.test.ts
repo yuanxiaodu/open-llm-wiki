@@ -330,18 +330,18 @@ describe("管理与设置页（/members，仅管理员）", () => {
 
   it("成员权限开关：PATCH /api/members/{id}/permissions；失败回滚并挂横幅", () => {
     expect(MEMBERS_PAGE).toContain('apiPatch<{ ok: boolean }>(`/api/members/${member.id}/permissions`');
-    expect(MEMBERS_PAGE).toContain("can_build_wiki: next");
-    expect(MEMBERS_PAGE).toContain("withPermission(prev, member.id, member.can_build_wiki)");
+    expect(MEMBERS_PAGE).toContain("[key]: next");
+    expect(MEMBERS_PAGE).toContain("withFlag(prev, member.id, key, member[key])");
     expect(MEMBERS_PAGE).toContain("全部权限");
     expect(MEMBERS_PAGE).toContain("可建设 wiki");
   });
 
-  it("三个 Tab：人员（默认）/ MCP 接入 / 站点设置，受控 Tabs 组件", () => {
+  it("三个 Tab：人员（默认）/ MCP 管理 / 站点设置，受控 Tabs 组件", () => {
     expect(MEMBERS_PAGE).toContain('import { Tabs } from "../components/Tabs.tsx";');
     expect(MEMBERS_PAGE).toContain('<Tabs');
     expect(MEMBERS_PAGE).toContain('idBase="admin"');
     expect(MEMBERS_PAGE).toContain('{ key: "people", label: "人员" }');
-    expect(MEMBERS_PAGE).toContain('{ key: "mcp", label: "MCP 接入", panelId: "mcp" }');
+    expect(MEMBERS_PAGE).toContain('{ key: "mcp", label: "MCP 管理", panelId: "mcp" }');
     expect(MEMBERS_PAGE).toContain('{ key: "settings", label: "站点设置" }');
     // 默认人员；#mcp 深链激活 MCP
     expect(MEMBERS_PAGE).toContain('useState<AdminTab>(() => (hash === "#mcp" ? "mcp" : "people"))');
@@ -355,10 +355,10 @@ describe("管理与设置页（/members，仅管理员）", () => {
     expect(MEMBERS_PAGE).not.toContain("InviteRow");
     expect(MEMBERS_PAGE).not.toContain('aria-labelledby="invites-title"');
     expect(MEMBERS_PAGE).not.toContain("reset-invites");
-    // 列：姓名 | 状态 | 建设权限 | 操作
+    // 列：姓名 | 状态 | 权限与模块 | Token 额度 | 操作
     expect(MEMBERS_PAGE).toContain('<th scope="col">姓名</th>');
     expect(MEMBERS_PAGE).toContain('<th scope="col">状态</th>');
-    expect(MEMBERS_PAGE).toContain('<th scope="col">建设权限</th>');
+    expect(MEMBERS_PAGE).toContain('<th scope="col">权限与模块</th>');
     expect(MEMBERS_PAGE).toContain('<th scope="col">操作</th>');
     // 已邀请行（操作=作废）与 reset 徽标；添加成员表单保留
     expect(MEMBERS_PAGE).toContain("已邀请");
@@ -385,10 +385,10 @@ describe("管理与设置页（/members，仅管理员）", () => {
     expect(MODAL).toContain('role="dialog"');
   });
 
-  it("MCP 接入 Tab：渲染 McpPanel，tabpanel 容器保留 id=mcp（/mcp 重定向落点）", () => {
-    expect(MEMBERS_PAGE).toContain("<McpPanel />");
+  it("MCP 管理 Tab：渲染 McpPanel mode=admin，tabpanel 保留 id=mcp（/members#mcp 深链）", () => {
+    expect(MEMBERS_PAGE).toContain('<McpPanel mode="admin" />');
     expect(MEMBERS_PAGE).toContain('panelId: "mcp"');
-    expect(MEMBERS_PAGE).toContain('{tab === "mcp" && <McpPanel />}');
+    expect(MEMBERS_PAGE).toContain('{tab === "mcp" && <McpPanel mode="admin" />}');
     // 站点设置块原样搬进 settings Tab
     expect(MEMBERS_PAGE).toContain('{tab === "settings" && (');
     expect(MEMBERS_PAGE).toContain('aria-labelledby="settings-title"');

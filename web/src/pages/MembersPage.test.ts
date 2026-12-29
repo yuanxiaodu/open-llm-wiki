@@ -51,7 +51,7 @@ describe("模块列：按用户收回/恢复插件", () => {
   it("checkbox 名单来自 useSiteConfig().plugins；checked = 不在 denied_plugins 里", () => {
     expect(MEMBERS_PAGE).toContain('import { useSiteConfig } from "../site.ts";');
     expect(MEMBERS_PAGE).toContain("const { plugins: sitePlugins } = useSiteConfig();");
-    expect(MEMBERS_PAGE).toContain('<th scope="col">模块</th>');
+    expect(MEMBERS_PAGE).toContain('<th scope="col">权限与模块</th>');
     expect(MEMBERS_PAGE).toContain("checked={!user.denied_plugins.includes(plugin.id)}");
   });
 
@@ -67,10 +67,25 @@ describe("模块列：按用户收回/恢复插件", () => {
     expect(MEMBERS_PAGE).toContain("disabled={pluginBusy === user.id}");
   });
 
-  it("管理员行「全部模块」不可改；停用行「—」；插件列表为空整列「—」（择一决定，钉住）", () => {
-    expect(MEMBERS_PAGE).toContain('<span className="muted">全部模块</span>');
-    expect(MEMBERS_PAGE).toContain("sitePlugins.length === 0");
-    // 空名单那一支渲染的是 —，不是把整列藏掉（表头列宽稳定）
-    expect(MEMBERS_PAGE).toMatch(/sitePlugins\.length === 0 \? \(\s*<span className="muted">—<\/span>/);
+  it("统一权限组（2026-12-29）：wiki 建设 + MCP 接入 + 插件同列；旧两列不回来", () => {
+    expect(MEMBERS_PAGE).toContain('<span className="perm-group">');
+    expect(MEMBERS_PAGE).toContain("checked={user.can_build_wiki}");
+    expect(MEMBERS_PAGE).toContain("checked={user.can_use_mcp}");
+    expect(MEMBERS_PAGE).toContain('toggleFlag(user, "can_build_wiki")');
+    expect(MEMBERS_PAGE).toContain('toggleFlag(user, "can_use_mcp")');
+    expect(MEMBERS_PAGE).toContain("MCP 接入");
+    // 旧的建设权限/模块两列退场
+    expect(MEMBERS_PAGE).not.toContain('<th scope="col">建设权限</th>');
+    expect(MEMBERS_PAGE).not.toContain('<th scope="col">模块</th>');
+    expect(MEMBERS_PAGE).not.toContain("全部模块");
+    // 管理员行「全部权限」、停用行「—」
+    expect(MEMBERS_PAGE).toContain('<span className="muted">全部权限</span>');
+  });
+
+  it("能力开关 PATCH 只交改的那一个键；乐观更新 + 回滚（withFlag）", () => {
+    expect(MEMBERS_PAGE).toContain("async function toggleFlag(member: Member, key:");
+    expect(MEMBERS_PAGE).toContain("[key]: next");
+    expect(MEMBERS_PAGE).toContain("withFlag(prev, member.id, key, next)");
+    expect(MEMBERS_PAGE).toContain("withFlag(prev, member.id, key, member[key])");
   });
 });

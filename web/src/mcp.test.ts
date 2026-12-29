@@ -175,6 +175,12 @@ describe("loadMcpTokens：GET /api/tokens + 归一化（stub fetch）", () => {
     expect(got.map((t) => t.id)).toEqual([1]);
   });
 
+  it("scope=own：query 带上（个人设置页管理员也只看自己的）", async () => {
+    const fetchMock = stubFetch(async () => jsonResponse({ tokens: [] }));
+    await loadMcpTokens("own");
+    expect(fetchMock.mock.calls[0]![0]).toBe("/api/tokens?scope=own");
+  });
+
   it("非 2xx：后端 {\"error\":人话} 原样抛 ApiError，不翻译", async () => {
     stubFetch(async () => jsonResponse({ error: "只能管理自己的令牌" }, false, 403));
     await expect(loadMcpTokens()).rejects.toMatchObject({
