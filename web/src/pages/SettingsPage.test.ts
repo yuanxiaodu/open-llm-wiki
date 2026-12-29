@@ -75,6 +75,12 @@ describe("设置页：独立布局 + 左菜单右页面", () => {
     expect(SETTINGS).toContain("Base URL (OpenAI)");
     expect(SETTINGS).not.toContain("端点需兼容 OpenAI");
     expect(SETTINGS).not.toContain("非思考模型");
+    // API Key 用 text 字段 + 视觉掩码（input-secret），不用 password：断 Chrome
+    // 把「模型/API Key」当用户名/密码误填本站凭据的启发式；表单与各输入 off。
+    expect(SETTINGS).toContain('className="input input-secret"');
+    expect(SETTINGS).toContain('<form className="llm-key-form" autoComplete="off"');
+    expect(CSS).toContain(".input-secret");
+    expect(CSS).toContain("-webkit-text-security: disc");
   });
 
   it("移除自定义 Key：Modal 危险确认（恢复额度约束、用量不清零），成功后清表单刷身份", () => {

@@ -2212,6 +2212,14 @@
   font-size: 15px;
 }
 
+/* API Key 输入：text 字段 + 视觉掩码（圆点），不用 type=password——后者会触发
+   Chrome 密码管理器把「模型/API Key」当用户名/密码配对误填本站凭据。掩码只遮显示，
+   读屏仍按文本读（本人核对 Key 反而方便）。-webkit-text-security Chrome/Edge/Safari/
+   新版 Firefox 均支持。 */
+.input-secret {
+  -webkit-text-security: disc;
+}
+
 .llm-key-form .acts {
   margin-top: 10px;
 }

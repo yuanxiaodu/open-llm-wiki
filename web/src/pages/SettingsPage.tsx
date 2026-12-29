@@ -328,7 +328,11 @@ export function SettingsPage() {
 
             {/* 自定义模型 Key：有限/无限额度都显示。配置后后端把 token_quota 折算为
                 null（无限语义），身份刷新后上面的展示自动切到无限分支。 */}
-            <form className="llm-key-form" onSubmit={(e) => void saveLlmKey(e)}>
+            {/* autoComplete=off + API Key 用 text 字段视觉掩码（见 input-secret）：
+                Chrome 密码管理器会把「text + password」启发式配对成用户名/密码，拿本站
+                凭据误填「模型/API Key」；password 字段上的 off 常被无视。去掉 password
+                锚点（本节不与 #password 同渲染）才断得干净。 */}
+            <form className="llm-key-form" autoComplete="off" onSubmit={(e) => void saveLlmKey(e)}>
               <h2>自定义模型 Key</h2>
               <p className="setting-note">
                 添加后，你的对话与摄入将使用你自己的模型服务，不再消耗本站 Token 额度。
@@ -346,6 +350,7 @@ export function SettingsPage() {
                 className="input"
                 value={baseUrl}
                 onChange={(e) => setBaseUrl(e.target.value)}
+                autoComplete="off"
                 placeholder="https://api.example.com/v1"
               />
               <label className="field" htmlFor="settings-llm-model">
@@ -356,6 +361,7 @@ export function SettingsPage() {
                 className="input"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
+                autoComplete="off"
                 placeholder="模型名（如 qwen-plus）"
               />
               <label className="field" htmlFor="settings-llm-key">
@@ -363,8 +369,8 @@ export function SettingsPage() {
               </label>
               <input
                 id="settings-llm-key"
-                className="input"
-                type="password"
+                className="input input-secret"
+                type="text"
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
                 autoComplete="off"
