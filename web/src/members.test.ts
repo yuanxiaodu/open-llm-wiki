@@ -15,6 +15,7 @@ import {
   normalizeMembers,
   normalizeSiteSettings,
   openedLabel,
+  permissionSummary,
   quotaFromInput,
   quotaLabel,
   roleLabel,
@@ -312,6 +313,22 @@ describe("quotaLabel：已用 X / Y；null 额度=无限", () => {
     expect(quotaLabel({ token_quota: 100_000_000, tokens_used: 1_500_000 })).toBe("已用 1.5M / 100M");
     expect(quotaLabel({ token_quota: null, tokens_used: 0 })).toBe("已用 0 / 无限");
     expect(quotaLabel({ token_quota: 1000, tokens_used: 999 })).toBe("已用 999 / 1K");
+  });
+});
+
+describe("permissionSummary：权限列一行摘要（2026-12-29 摘要+编辑弹窗）", () => {
+  it("全开=全部开通；有收回=按 能力→插件 顺序 joins", () => {
+    const plugins = [{ id: "book", name: "书稿阅读器" }, { id: "next", name: "下一个" }];
+    const base = { can_build_wiki: true, can_use_mcp: true, denied_plugins: [] as string[] };
+    expect(permissionSummary(base, plugins)).toBe("全部开通");
+    expect(permissionSummary({ ...base, can_use_mcp: false }, plugins)).toBe("已收回：MCP 接入");
+    expect(permissionSummary({ ...base, denied_plugins: ["book"] }, plugins)).toBe("已收回：书稿阅读器");
+    expect(permissionSummary(
+      { can_build_wiki: false, can_use_mcp: false, denied_plugins: ["next", "book"] },
+      plugins,
+    )).toBe("已收回：wiki 建设、MCP 接入、书稿阅读器、下一个");
+    // 插件名单为空（核心配置）时只看能力开关
+    expect(permissionSummary({ ...base, can_build_wiki: false }, [])).toBe("已收回：wiki 建设");
   });
 });
 

@@ -19,6 +19,7 @@ import {
   normalizeSiteSettings,
   quotaFromInput,
   quotaLabel,
+  permissionSummary,
   toggleDenied,
 } from "../members.ts";
 import type { ChatVisibility, Invite, Member, MembersData, SiteSettings } from "../members.ts";
@@ -58,6 +59,7 @@ type ModalState =
   | { kind: "reset"; member: Member }
   | { kind: "quota"; member: Member }
   | { kind: "usage"; member: Member }
+  | { kind: "permissions"; member: Member }
   | { kind: "revoke"; invite: Invite };
 
 interface TokenPanel {
@@ -254,6 +256,12 @@ export function MembersPage() {
     setModal({ kind: "usage", member });
   }
 
+  function openPermissions(member: Member) {
+    rememberFocus();
+    setModalError("");
+    setModal({ kind: "permissions", member });
+  }
+
   function closeModal() {
     if (busy) return;
     setModal(null);
@@ -305,7 +313,7 @@ export function MembersPage() {
         setModal(null);
         restoreFocus();
         await reloadAfter("用量已清零，重新累计。");
-      } else {
+      } else if (modal.kind === "revoke") {
         await apiPost<{ ok: boolean }>(`/api/members/invites/${modal.invite.id}/revoke`);
         setModal(null);
         restoreFocus();
@@ -603,58 +611,17 @@ export function MembersPage() {
                               ) : row.off ? (
                                 <span className="muted">—</span>
                               ) : (
-                                <span className="perm-group">
-                                  <label
-                                    className="perm-toggle"
-                                    title={
-                                      user.can_build_wiki
-                                        ? "关闭后只能查询、搜索、阅读；不能摄入材料或改/删已有页（查询结果仍可整理成查询/对照/摘要页）"
-                                        : "打开后可以摄入材料、让智能体建/改/删 wiki 页"
-                                    }
+                                <span className="quota-cell">
+                                  <span className="perm-summary" title={permissionSummary(user, sitePlugins)}>
+                                    {permissionSummary(user, sitePlugins)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="btn mini"
+                                    onClick={() => openPermissions(user)}
                                   >
-                                    <input
-                                      type="checkbox"
-                                      checked={user.can_build_wiki}
-                                      disabled={permissionBusy === user.id}
-                                      onChange={() => void toggleFlag(user, "can_build_wiki")}
-                                    />
-                                    可建设 wiki
-                                  </label>
-                                  <label
-                                    className="perm-toggle"
-                                    title={
-                                      user.can_use_mcp
-                                        ? "关闭后既有 MCP 令牌立刻失效、不能新签；恢复后令牌复活"
-                                        : "打开后可以自助签发 MCP 令牌、用 Bearer 连接"
-                                    }
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={user.can_use_mcp}
-                                      disabled={permissionBusy === user.id}
-                                      onChange={() => void toggleFlag(user, "can_use_mcp")}
-                                    />
-                                    MCP 接入
-                                  </label>
-                                  {sitePlugins.map((plugin) => (
-                                    <label
-                                      className="perm-toggle"
-                                      key={plugin.id}
-                                      title={
-                                        user.denied_plugins.includes(plugin.id)
-                                          ? "打开后恢复这个模块的入口与页面"
-                                          : "关闭后收回这个模块：导航与深链都不再可用"
-                                      }
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={!user.denied_plugins.includes(plugin.id)}
-                                        disabled={pluginBusy === user.id}
-                                        onChange={() => void togglePlugin(user, plugin.id)}
-                                      />
-                                      {plugin.name}
-                                    </label>
-                                  ))}
+                                    编辑
+                                  </button>
                                 </span>
                               )}
                             </td>
@@ -878,6 +845,69 @@ export function MembersPage() {
           <p className="consequence">
             清零后已用 token 从 0 重新累计；额度不变，历史消息与引注不受影响。
           </p>
+        </Modal>
+      )}
+
+      {modal !== null && modal.kind === "permissions" && (
+        <Modal
+          title={`设置「${modal.member.name}」的权限与模块`}
+          confirmLabel="完成"
+          onConfirm={closeModal}
+          onClose={closeModal}
+        >
+          {/* 开关即改即生效（乐观更新+回滚，与列内旧行为同范式）；弹窗只是容器，
+              「完成」关掉它。清单竖排可滚动：插件再多也不撑表格。 */}
+          <div className="perm-list">
+            {(() => {
+              const live = data?.users.find((u) => u.id === modal.member.id) ?? modal.member;
+              return (
+                <>
+                  <label className="perm-toggle perm-item">
+                    <input
+                      type="checkbox"
+                      checked={live.can_build_wiki}
+                      disabled={permissionBusy === live.id}
+                      onChange={() => void toggleFlag(live, "can_build_wiki")}
+                    />
+                    <span className="perm-item-text">
+                      可建设 wiki
+                      <span className="setting-note">
+                        摄入材料、让智能体建/改/删 wiki 页；关闭后只能查询、搜索、阅读
+                      </span>
+                    </span>
+                  </label>
+                  <label className="perm-toggle perm-item">
+                    <input
+                      type="checkbox"
+                      checked={live.can_use_mcp}
+                      disabled={permissionBusy === live.id}
+                      onChange={() => void toggleFlag(live, "can_use_mcp")}
+                    />
+                    <span className="perm-item-text">
+                      MCP 接入
+                      <span className="setting-note">
+                        自助签发 MCP 令牌、Bearer 连接；收回后既有令牌立刻失效，恢复后复活
+                      </span>
+                    </span>
+                  </label>
+                  {sitePlugins.map((plugin) => (
+                    <label className="perm-toggle perm-item" key={plugin.id}>
+                      <input
+                        type="checkbox"
+                        checked={!live.denied_plugins.includes(plugin.id)}
+                        disabled={pluginBusy === live.id}
+                        onChange={() => void togglePlugin(live, plugin.id)}
+                      />
+                      <span className="perm-item-text">
+                        {plugin.name}
+                        <span className="setting-note">模块入口与页面；收回后导航与深链不再可用</span>
+                      </span>
+                    </label>
+                  ))}
+                </>
+              );
+            })()}
+          </div>
         </Modal>
       )}
     </div>

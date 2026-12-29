@@ -274,6 +274,24 @@ export function toggleDenied(list: readonly string[], id: string): string[] {
 }
 
 /**
+ * 权限与模块列的一行摘要（2026-12-29）：列里不再平铺 checkbox（插件多了会撑爆
+ * 表格），只摆摘要 + 「编辑」；完整清单在弹窗里竖排。
+ * 全开 → 「全部开通」；有收回 → 「已收回：…」按 能力开关→插件 顺序 joins。
+ */
+export function permissionSummary(
+  member: Pick<Member, "can_build_wiki" | "can_use_mcp" | "denied_plugins">,
+  plugins: readonly { id: string; name: string }[],
+): string {
+  const restricted: string[] = [];
+  if (!member.can_build_wiki) restricted.push("wiki 建设");
+  if (!member.can_use_mcp) restricted.push("MCP 接入");
+  for (const plugin of plugins) {
+    if (member.denied_plugins.includes(plugin.id)) restricted.push(plugin.name);
+  }
+  return restricted.length === 0 ? "全部开通" : `已收回：${restricted.join("、")}`;
+}
+
+/**
  * 额度弹窗输入（以百万 token 为单位）→ token 数：Math.round(x * 1e6)，支持小数。
  * 空/不是数/负数 → null（不可提交，后端也会 400 兜底）；「无限」由勾选决定，不走这里。
  */

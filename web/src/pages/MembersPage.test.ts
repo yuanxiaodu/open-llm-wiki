@@ -52,7 +52,7 @@ describe("模块列：按用户收回/恢复插件", () => {
     expect(MEMBERS_PAGE).toContain('import { useSiteConfig } from "../site.ts";');
     expect(MEMBERS_PAGE).toContain("const { plugins: sitePlugins } = useSiteConfig();");
     expect(MEMBERS_PAGE).toContain('<th scope="col">权限与模块</th>');
-    expect(MEMBERS_PAGE).toContain("checked={!user.denied_plugins.includes(plugin.id)}");
+    expect(MEMBERS_PAGE).toContain("checked={!live.denied_plugins.includes(plugin.id)}");
   });
 
   it("切换 = 乐观更新 + PATCH 整组 denied 列表；失败回滚 + 横幅（togglePermission 同范式）", () => {
@@ -64,22 +64,33 @@ describe("模块列：按用户收回/恢复插件", () => {
     expect(MEMBERS_PAGE).toContain('errText(e, "模块权限没改成")');
     // 单飞闸：一颗 checkbox 一趟，避免连点打成两趟
     expect(MEMBERS_PAGE).toContain("if (pluginBusy !== null) return;");
-    expect(MEMBERS_PAGE).toContain("disabled={pluginBusy === user.id}");
+    expect(MEMBERS_PAGE).toContain("disabled={pluginBusy === live.id}");
   });
 
-  it("统一权限组（2026-12-29）：wiki 建设 + MCP 接入 + 插件同列；旧两列不回来", () => {
-    expect(MEMBERS_PAGE).toContain('<span className="perm-group">');
-    expect(MEMBERS_PAGE).toContain("checked={user.can_build_wiki}");
-    expect(MEMBERS_PAGE).toContain("checked={user.can_use_mcp}");
-    expect(MEMBERS_PAGE).toContain('toggleFlag(user, "can_build_wiki")');
-    expect(MEMBERS_PAGE).toContain('toggleFlag(user, "can_use_mcp")');
-    expect(MEMBERS_PAGE).toContain("MCP 接入");
-    // 旧的建设权限/模块两列退场
+  it("权限列 = 一行摘要 + 编辑（2026-12-29）：清单进弹窗，插件多了不撑表格", () => {
+    expect(MEMBERS_PAGE).toContain("permissionSummary(user, sitePlugins)");
+    expect(MEMBERS_PAGE).toContain('className="perm-summary"');
+    expect(MEMBERS_PAGE).toContain("onClick={() => openPermissions(user)}");
+    // 旧的内联平铺与更早的两列都不回来
+    expect(MEMBERS_PAGE).not.toContain("perm-group");
     expect(MEMBERS_PAGE).not.toContain('<th scope="col">建设权限</th>');
     expect(MEMBERS_PAGE).not.toContain('<th scope="col">模块</th>');
     expect(MEMBERS_PAGE).not.toContain("全部模块");
     // 管理员行「全部权限」、停用行「—」
     expect(MEMBERS_PAGE).toContain('<span className="muted">全部权限</span>');
+  });
+
+  it("编辑弹窗：竖排可滚动清单（wiki/MCP/各插件），开关即改即生效，读 live 行", () => {
+    expect(MEMBERS_PAGE).toContain('{ kind: "permissions"; member: Member }');
+    expect(MEMBERS_PAGE).toContain('className="perm-list"');
+    expect(MEMBERS_PAGE).toContain("checked={live.can_build_wiki}");
+    expect(MEMBERS_PAGE).toContain("checked={live.can_use_mcp}");
+    expect(MEMBERS_PAGE).toContain('toggleFlag(live, "can_build_wiki")');
+    expect(MEMBERS_PAGE).toContain('toggleFlag(live, "can_use_mcp")');
+    expect(MEMBERS_PAGE).toContain("togglePlugin(live, plugin.id)");
+    // 弹窗读数据里的 live 行（乐观更新跟手），不是打开时的快照
+    expect(MEMBERS_PAGE).toContain("data?.users.find((u) => u.id === modal.member.id) ?? modal.member");
+    expect(MEMBERS_PAGE).toContain('confirmLabel="完成"');
   });
 
   it("能力开关 PATCH 只交改的那一个键；乐观更新 + 回滚（withFlag）", () => {

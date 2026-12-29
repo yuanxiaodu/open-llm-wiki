@@ -1469,11 +1469,43 @@
   gap: 4px 12px;
 }
 
-/* 统一权限组（2026-12-29）：wiki 建设 / MCP 接入 / 各插件模块同列并排。 */
-.user-row .perm-group {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
+/* 权限与模块列（2026-12-29 摘要+编辑弹窗）：列里只摆一行摘要（截断+tooltip），
+   完整开关清单在弹窗里竖排可滚动——插件再多也不撑表格宽度。 */
+.user-row .perm-summary {
+  display: inline-block;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.perm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(52vh, 420px);
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.perm-item {
+  align-items: flex-start;
+  white-space: normal;
+}
+
+.perm-item input {
+  margin-top: 2px;
+}
+
+.perm-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.perm-item-text .setting-note {
+  font-size: 11.5px;
 }
 
 /* 统一生命周期表：重置链接待用的小徽标（主色淡底，与 .pill.on / MCP 徽标同一个调子）。 */
