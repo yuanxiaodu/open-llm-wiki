@@ -332,7 +332,6 @@ export function SettingsPage() {
               <h2>自定义模型 Key</h2>
               <p className="setting-note">
                 添加后，你的对话与摄入将使用你自己的模型服务，不再消耗本站 Token 额度。
-                端点需兼容 OpenAI；若用 DeepSeek，请选非思考模型（思考模式与工具调用不兼容）。
               </p>
               {keyMsg !== null && (
                 <div className={`banner ${keyMsg.level === "ok" ? "info" : "err"}`} role="status">
@@ -340,7 +339,7 @@ export function SettingsPage() {
                 </div>
               )}
               <label className="field" htmlFor="settings-llm-base-url">
-                Base URL
+                Base URL (OpenAI)
               </label>
               <input
                 id="settings-llm-base-url"

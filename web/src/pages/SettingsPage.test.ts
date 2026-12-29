@@ -71,6 +71,10 @@ describe("设置页：独立布局 + 左菜单右页面", () => {
     // 前端预检：base_url/model 非空，未配置时 apiKey 必填
     expect(SETTINGS).toContain('if (base === "" || mdl === "" || (keyView === null && key === "")) return;');
     expect(SETTINGS).toContain("添加后，你的对话与摄入将使用你自己的模型服务，不再消耗本站 Token 额度。");
+    // 标签点名 OpenAI 兼容口径；思考级别归系统管，不给用户错误/做不到的指引
+    expect(SETTINGS).toContain("Base URL (OpenAI)");
+    expect(SETTINGS).not.toContain("端点需兼容 OpenAI");
+    expect(SETTINGS).not.toContain("非思考模型");
   });
 
   it("移除自定义 Key：Modal 危险确认（恢复额度约束、用量不清零），成功后清表单刷身份", () => {

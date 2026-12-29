@@ -151,8 +151,8 @@ def model_settings() -> ModelSettings:
     if current_override() is not None:
         # 自定义 Key 按标准 OpenAI 兼容对待：不发 DeepSeek 专属的 thinking 参数
         # （OpenAI 官方端点会拒未知参数）。include_usage 仍是承重的——计量靠它。
-        # 代价：自带 DeepSeek 端点且默认开思考的用户，带 tools 的请求可能被上游
-        # 400——设置页文案提示选非思考模型（计划假设）。
+        # 思考级别归系统管（站点路径经 settings.llm_thinking 显式关），不暴露给用户配置；
+        # 已知局限：自带默认开思考的 DeepSeek 端点，带 tools 的请求可能被上游 400。
         return ModelSettings(include_usage=True)
     return ModelSettings(
         include_usage=True,
