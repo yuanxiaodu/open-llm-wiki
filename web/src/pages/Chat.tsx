@@ -125,6 +125,19 @@ export function Chat() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [draft, setDraft] = useState("");
+  /**
+   * 草稿按会话分槽（2026-12-29）：键 = 会话 id，"new" = 新会话撰写态。
+   * 没提交的内容只属于键入它的那场会话：点别的对话加载那场自己的槽（默认空），
+   * 再回「新会话」才恢复撰写态那份草稿。写入一律经 updateDraft 落槽，换会话
+   * effect 只"取"不"存"（存已经在写入时做过），于是草稿不会串到别的对话里。
+   */
+  const draftSlots = useRef<Map<number | "new", string>>(new Map());
+  const sidRef = useRef<number | null>(sid);
+  sidRef.current = sid;
+  const updateDraft = useCallback((value: string) => {
+    draftSlots.current.set(sidRef.current ?? "new", value);
+    setDraft(value);
+  }, []);
   const [notices, setNotices] = useState<Notice[]>([]);
   /** 正在流的那一轮的块；null = 没在跑。 */
   const [live, setLive] = useState<LiveBlock[] | null>(null);
@@ -152,6 +165,8 @@ export function Chat() {
     text: string;
     uploadIds: number[];
     staged: StagedUpload[];
+    /** 这份草稿来自哪个槽：发送成功后清它（撰写态来的清 "new"，会话里来的清该会话）。 */
+    originKey: number | "new";
   };
   /**
    * 首页没有会话时先建会话、再执行这一趟动作。建会话要 navigate 到 /chat/:id，
@@ -214,7 +229,7 @@ export function Chat() {
    *
    * useCallback 出来的稳定引用，理由与下面的 closeDrawer 同一条（别让它每帧换一个身份）。
    */
-  const prefillResend = useCallback((text: string) => setDraft(text), []);
+  const prefillResend = useCallback((text: string) => updateDraft(text), [updateDraft]);
 
   const loadSessions = useCallback(async () => {
     try {
@@ -277,6 +292,12 @@ export function Chat() {
     setOptimistic([]);
     setExtras(new Map());
     setNotices([]);
+    // 草稿按槽取：撰写态的草稿不带进别的对话，回到撰写态才恢复（2026-12-29）。
+    // 例外：这场会话刚自动建好、还有一趟排队发送（pendingAction）——输入框里
+    // 正是那句话，别拿空槽把它盖掉；发送成功/失败后由 sendTo 收尾。
+    if (pendingAction.current === null) {
+      setDraft(draftSlots.current.get(sid ?? "new") ?? "");
+    }
     if (sid !== null) void loadDetail(sid);
   }, [sid, loadDetail]);
 
@@ -286,7 +307,7 @@ export function Chat() {
     const action = pendingAction.current;
     if (action === null || sid === null || detail === null || detail.id !== sid) return;
     pendingAction.current = null;
-    void sendTo(sid, action.text, action.uploadIds, action.staged);
+    void sendTo(sid, action.text, action.uploadIds, action.staged, action.originKey);
     // sendTo 是函数声明（提升），依赖只跟"会话与详情落定"有关
   }, [sid, detail]);
 
@@ -362,7 +383,7 @@ export function Chat() {
   /** 点欢迎页建议：只把文本填进输入框（不发送）；没会话就先开一场，免得框是禁用的。 */
   function suggest(text: string) {
     // chip 只预填，不建会话、不发送——发送/上传时才会自动建。
-    setDraft(text);
+    updateDraft(text);
     window.setTimeout(() => document.getElementById("composer-text")?.focus(), 0);
   }
 
@@ -532,6 +553,7 @@ export function Chat() {
     text: string,
     uploadIds: number[],
     stagedForSend: StagedUpload[],
+    originKey: number | "new" = targetSid,
   ) {
     const token = epoch.current; // 换会话会把 epoch 推走，这一趟的收尾就自己认输
     setSending(true);
@@ -545,6 +567,7 @@ export function Chat() {
       if (epoch.current !== token) return;
       // POST 成功了才清空草稿与暂存：409「智能体还在写」或 400 时话和附件都得留着
       setDraft("");
+      draftSlots.current.delete(originKey);
       setStaged((prev) => prev.filter((s) => !uploadIds.includes(s.id)));
       const parseStatuses = new Map(
         posted.attachments?.map((attachment) => [attachment.upload_id, attachment.parse_status]),
@@ -562,7 +585,12 @@ export function Chat() {
       ]);
       await runTurn(targetSid, posted.id, text);
     } catch (e) {
-      if (epoch.current === token) pushNotice(errText(e, "发不出去，检查一下网络再试"));
+      if (epoch.current === token) {
+        pushNotice(errText(e, "发不出去，检查一下网络再试"));
+        // 失败把原文留在**这场会话**的草稿槽里（409/400 话不丢）：
+        // 换走再回来还在框里，而不是串回撰写态。
+        updateDraft(text);
+      }
     } finally {
       if (epoch.current === token) setSending(false);
     }
@@ -573,11 +601,11 @@ export function Chat() {
   useEffect(() => {
     const preset = searchParams.get("draft");
     if (preset === null || preset === "") return;
-    setDraft(preset);
+    updateDraft(preset);
     const next = new URLSearchParams(searchParams);
     next.delete("draft");
     setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, updateDraft]);
 
   async function send() {
     if (archived || sending || creating || uploading || quotaExhausted) return;
@@ -592,10 +620,10 @@ export function Chat() {
     if (sid === null) {
       // 首页直接可用：先建会话；动作排到 flush effect 里再发，避免被换会话 effect 清掉。
       setSending(true);
-      void createSessionFor({ kind: "send", text, uploadIds, staged });
+      void createSessionFor({ kind: "send", text, uploadIds, staged, originKey: "new" });
       return;
     }
-    await sendTo(sid, text, uploadIds, staged);
+    await sendTo(sid, text, uploadIds, staged, sid);
   }
 
   /**
@@ -798,7 +826,7 @@ export function Chat() {
 
         <Composer
           draft={draft}
-          onDraft={setDraft}
+          onDraft={updateDraft}
           onSend={() => void send()}
           onFiles={(files) => void stageFiles(files)}
           disabled={archived || quotaExhausted}

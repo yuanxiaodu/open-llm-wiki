@@ -52,8 +52,8 @@ describe("两个入口都用它，且三件动作都接上", () => {
     expect(MESSAGES).toContain("canFeed={canFeed}");
   });
 
-  it("suggest() 只 setDraft：卡片不建会话、不发送", () => {
-    expect(CHAT).toMatch(/function suggest\(text: string\) \{[\s\S]{0,220}setDraft\(text\);/);
+  it("suggest() 只预填草稿（updateDraft）：卡片不建会话、不发送", () => {
+    expect(CHAT).toMatch(/function suggest\(text: string\) \{[\s\S]{0,220}updateDraft\(text\);/);
     expect(CHAT).not.toMatch(/function suggest[\s\S]{0,260}(newSession|runTurn|postMessage|void send\()/);
   });
 });

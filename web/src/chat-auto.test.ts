@@ -24,9 +24,9 @@ const NEW_NAME = "测试站名";
 describe("首页输入直接可用：没有会话时自动建会话", () => {
   it("发送：排队 pendingAction，建会话后等详情落地再执行", () => {
     expect(CHAT).toContain("pendingAction");
-    expect(CHAT).toContain('createSessionFor({ kind: "send", text, uploadIds, staged })');
+    expect(CHAT).toContain('createSessionFor({ kind: "send", text, uploadIds, staged, originKey: "new" })');
     expect(CHAT).toMatch(/useEffect\(\(\) => \{[\s\S]{0,500}detail\.id !== sid/);
-    expect(CHAT).toContain("void sendTo(sid, action.text, action.uploadIds, action.staged);");
+    expect(CHAT).toContain("void sendTo(sid, action.text, action.uploadIds, action.staged, action.originKey);");
   });
 
   it("发送时用确定的新 sid（targetSid），并把 upload_ids 一起 POST", () => {
@@ -43,7 +43,7 @@ describe("首页输入直接可用：没有会话时自动建会话", () => {
   });
 
   it("建议 chip 只预填：suggest 里没有建会话/发送", () => {
-    expect(CHAT).toMatch(/function suggest\(text: string\) \{[\s\S]{0,160}setDraft\(text\);/);
+    expect(CHAT).toMatch(/function suggest\(text: string\) \{[\s\S]{0,160}updateDraft\(text\);/);
     expect(CHAT).not.toMatch(/function suggest[\s\S]{0,220}(newSession|runTurn|postMessage)/);
     expect(WELCOME).not.toContain("onNew");
   });

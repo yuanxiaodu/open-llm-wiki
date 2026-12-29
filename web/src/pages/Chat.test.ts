@@ -92,9 +92,9 @@ describe("I2：stream_timeout 升一条页面级横幅（流里那条会被 reco
 });
 
 describe("I5 + R-S3-13：「重发」只预填、不自动发送", () => {
-  it("Chat 那一下只 setDraft，不调 send", () => {
+  it("Chat 那一下只预填草稿（updateDraft），不调 send", () => {
     expect(CHAT).toContain(
-      "const prefillResend = useCallback((text: string) => setDraft(text), []);",
+      "const prefillResend = useCallback((text: string) => updateDraft(text), [updateDraft]);",
     );
     // 两个渲染位（消息流与欢迎块）用的是同一个稳定引用
     expect(CHAT.match(/onResend=\{prefillResend\}/g)).toHaveLength(2);
@@ -388,8 +388,16 @@ describe("Token 额度：有限额度显示用量，用尽客户端禁发（2026
     expect(CHAT.match(/apiPost<\{ id: number \}>\("\/api\/chat\/sessions"\)/g)).toHaveLength(1);
   });
 
-  it("草稿只在发送成功后清一次：换会话/点新会话不清框", () => {
-    expect(CHAT.match(/setDraft\(""\)/g)).toHaveLength(1);
+  it("草稿按会话分槽（2026-12-29）：撰写态草稿不串进别的对话", () => {
+    // 写入落当前会话槽（"new"=撰写态）；换会话只取槽不存
+    expect(CHAT).toContain('draftSlots.current.set(sidRef.current ?? "new", value)');
+    expect(CHAT).toContain('setDraft(draftSlots.current.get(sid ?? "new") ?? "")');
+    expect(CHAT).toContain("onDraft={updateDraft}");
+    // 发送成功清来源槽；失败把原文留在该会话槽里
+    expect(CHAT).toContain("draftSlots.current.delete(originKey)");
+    expect(CHAT).toMatch(/catch \(e\) \{\s*if \(epoch\.current === token\) \{\s*pushNotice\(errText\(e, "发不出去，检查一下网络再试"\)\);[\s\S]{0,120}updateDraft\(text\);/);
+    // 排队发送落地那一下不拿空槽盖掉框里那句话
+    expect(CHAT).toContain("if (pendingAction.current === null) {");
   });
 
   it("用量行只对有限额度（token_quota != null）渲染；formatTokens 从 members.ts 来（纯函数无环）", () => {
