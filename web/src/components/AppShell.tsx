@@ -1,13 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { apiPost, clearIdentity, errText, setIdentity } from "../api.ts";
+import { apiPost, clearIdentity } from "../api.ts";
 import { useIdentity } from "../useIdentity.ts";
 import { useSiteConfig, useSiteName } from "../site.ts";
 import type { PluginNav } from "../site.ts";
 import { useFocusTrap } from "../focus.ts";
-import { Modal } from "./Modal.tsx";
-import { validMemberName } from "../members.ts";
+import { AccountMenu } from "./AccountMenu.tsx";
 
 // 全站唯一外壳（S12）：左侧 260px 侧栏 + 右侧主区；移动端收成同一个抽屉。
 //
@@ -139,44 +138,6 @@ export function AppShell({ sidebar, topbar, mainClassName, children }: AppShellP
   const menuRef = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(false);
 
-  // 自助改名（2026-12-29）：改名是用户自己的权利，入口在底部身份行，全站可达。
-  // 管理员也走这里改自己的名字；成员页不再有代改他人的按钮。
-  const [renameOpen, setRenameOpen] = useState(false);
-  const [renameValue, setRenameValue] = useState("");
-  const [renameBusy, setRenameBusy] = useState(false);
-  const [renameError, setRenameError] = useState("");
-  const renameBtnRef = useRef<HTMLButtonElement>(null);
-
-  function openRename() {
-    setRenameValue(me?.name ?? "");
-    setRenameError("");
-    setRenameOpen(true);
-  }
-
-  function closeRename() {
-    if (renameBusy) return;
-    setRenameOpen(false);
-    renameBtnRef.current?.focus();
-  }
-
-  async function submitRename() {
-    if (renameBusy || me === null || !validMemberName(renameValue)) return;
-    const name = renameValue.trim();
-    setRenameBusy(true);
-    setRenameError("");
-    try {
-      await apiPost<{ ok: boolean; name: string }>("/api/me/rename", { name });
-      // 身份即时更新（sessionStorage + 订阅者）：下次整页加载 /api/me 也是新名字。
-      setIdentity({ ...me, name });
-      setRenameOpen(false);
-      renameBtnRef.current?.focus();
-    } catch (e) {
-      setRenameError(errText(e, "改名没改成"));
-    } finally {
-      setRenameBusy(false);
-    }
-  }
-
   const closeDrawer = useCallback(() => {
     // 焦点归还交给下面的 [drawerOpen] effect：它跑在子组件（弹窗）的自动聚焦之后，
     // 这时才判断得出"焦点已经在弹窗里"，不会把弹窗的焦点抢回 ☰。
@@ -278,22 +239,9 @@ export function AppShell({ sidebar, topbar, mainClassName, children }: AppShellP
           <div className="shell-context">{sidebar}</div>
 
           <div className="shell-foot">
-            <span className="shell-me" title={me?.name ?? ""}>
-              {me?.name ?? ""} · {admin ? "管理员" : "成员"}
-            </span>
-            {me !== null && (
-              <button
-                type="button"
-                className="link shell-rename"
-                ref={renameBtnRef}
-                onClick={openRename}
-              >
-                改名
-              </button>
-            )}
-            <button type="button" className="link shell-logout" onClick={logout}>
-              退出
-            </button>
+            {/* 账户菜单（Codex 式）：用户名弹出 个人资料/修改密码/退出登录，
+                右侧额度表看剩余。改名/退出都收进这里，不再摆独立按钮。 */}
+            <AccountMenu onLogout={logout} />
           </div>
         </aside>
 
@@ -307,30 +255,6 @@ export function AppShell({ sidebar, topbar, mainClassName, children }: AppShellP
           {children}
         </div>
       </div>
-
-      {renameOpen && (
-        <Modal
-          title="改自己的名字"
-          confirmLabel="保存"
-          busy={renameBusy}
-          error={renameError}
-          confirmDisabled={!validMemberName(renameValue)}
-          onConfirm={() => void submitRename()}
-          onClose={closeRename}
-        >
-          <label className="field" htmlFor="shell-rename-input">
-            姓名（历史消息与引注里的显示名会跟着变）
-          </label>
-          <input
-            id="shell-rename-input"
-            className="input"
-            value={renameValue}
-            onChange={(e) => setRenameValue(e.target.value)}
-            maxLength={60}
-            autoFocus
-          />
-        </Modal>
-      )}
     </ShellContext.Provider>
   );
 }

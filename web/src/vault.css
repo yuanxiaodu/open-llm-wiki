@@ -2035,14 +2035,91 @@
   white-space: nowrap;
 }
 
-.shell-logout {
+/* 账户菜单（2026-12-29，Codex 式）：用户名钮 + 右侧额度表；菜单向上弹（底部位置）。 */
+.account-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.account-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 3px 5px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.account-name:hover {
+  background: rgba(28, 25, 23, 0.05);
+}
+
+.account-avatar {
   flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #1f7a5c;
+  color: #fff;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.account-quota {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: #6b6b6b;
+  cursor: pointer;
+}
+
+.account-quota:hover {
+  background: rgba(28, 25, 23, 0.05);
   color: #2f5d50;
 }
 
-.shell-rename {
-  flex: none;
-  color: #8a8a8a;
+.account-menu {
+  top: auto;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: auto;
+  min-width: 168px;
+}
+
+.quota-big {
+  margin: 4px 0 8px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.quota-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: #ececec;
+  overflow: hidden;
+}
+
+.quota-bar span {
+  display: block;
+  height: 100%;
+  background: #1f7a5c;
 }
 
 /* 对话页的会话列表内容（原 .chat .sb 的选择器不在了，统一挪到 shell 下） */

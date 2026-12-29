@@ -17,6 +17,7 @@ import { useSiteName } from "../site.ts";
 interface LoginResponse {
   id: number;
   name: string;
+  phone?: string;
   role: string;
   can_build_wiki: boolean;
   /** 以下三个键旧后端可能没有，兜底口径与 normalizeIdentity 一致。 */
@@ -46,6 +47,7 @@ export function Login() {
       setIdentity({
         id: me.id,
         name: me.name,
+        phone: typeof me.phone === "string" ? me.phone : "",
         role: me.role,
         can_build_wiki: me.can_build_wiki !== false,
         // 登录是 SPA navigate（不整页刷新），按用户的插件列表与额度只能随身份 payload

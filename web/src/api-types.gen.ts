@@ -281,6 +281,17 @@ export interface paths {
      */
     get: operations["me_api_me_get"];
   };
+  "/api/me/password": {
+    /**
+     * Change Password
+     * @description 自助修改密码（2026-12-29）：先验当前密码，再设新密码。
+     *
+     * 与注册同口径：新密码至少 6 位。当前密码不对 → 400 人话（不泄漏哈希细节）。
+     * 改完当前会话不受影响（session 只存 uid）；其它设备的旧会话也仍在——真要踢下线
+     * 是另一档功能，这里不做。忘记密码走管理员的重置链接，不经过这条。
+     */
+    post: operations["change_password_api_me_password_post"];
+  };
   "/api/me/rename": {
     /**
      * Rename Me
@@ -630,6 +641,19 @@ export interface components {
        * @default
        */
       phone?: string;
+    };
+    /** PasswordBody */
+    PasswordBody: {
+      /**
+       * Current Password
+       * @default
+       */
+      current_password?: string;
+      /**
+       * New Password
+       * @default
+       */
+      new_password?: string;
     };
     /**
      * PermissionBody
@@ -1441,6 +1465,35 @@ export interface operations {
       200: {
         content: {
           "application/json": unknown;
+        };
+      };
+    };
+  };
+  /**
+   * Change Password
+   * @description 自助修改密码（2026-12-29）：先验当前密码，再设新密码。
+   *
+   * 与注册同口径：新密码至少 6 位。当前密码不对 → 400 人话（不泄漏哈希细节）。
+   * 改完当前会话不受影响（session 只存 uid）；其它设备的旧会话也仍在——真要踢下线
+   * 是另一档功能，这里不做。忘记密码走管理员的重置链接，不经过这条。
+   */
+  change_password_api_me_password_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PasswordBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

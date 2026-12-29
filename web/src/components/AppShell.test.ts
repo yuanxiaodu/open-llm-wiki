@@ -11,14 +11,11 @@ import APP from "../App.tsx?raw";
 import CSS from "../vault.css?raw";
 
 describe("AppShell：全站唯一外壳", () => {
-  it("自助改名（2026-12-29）：身份行「改名」→ POST /api/me/rename，成功后 setIdentity 即时更新", () => {
-    expect(APPSHELL).toContain('className="link shell-rename"');
-    expect(APPSHELL).toContain("改名");
-    expect(APPSHELL).toContain('"/api/me/rename"');
-    expect(APPSHELL).toContain("setIdentity({ ...me, name })");
-    expect(APPSHELL).toContain("validMemberName(renameValue)");
-    expect(APPSHELL).toContain('title="改自己的名字"');
-    // 管理员代改他人的旧入口不在外壳里（成员页也已移除）
+  it("账户区交给 AccountMenu（2026-12-29 Codex 式）：旧改名钮/独立退出钮不回来", () => {
+    expect(APPSHELL).toContain('import { AccountMenu } from "./AccountMenu.tsx";');
+    expect(APPSHELL).toContain("<AccountMenu onLogout={logout} />");
+    expect(APPSHELL).not.toContain("shell-rename");
+    expect(APPSHELL).not.toContain("shell-logout");
     expect(APPSHELL).not.toContain("/api/members/");
   });
 
@@ -50,7 +47,7 @@ describe("AppShell：全站唯一外壳", () => {
     expect(APPSHELL).toContain("!item.admin || admin");
     expect(APPSHELL).toContain('className="shell-context"');
     expect(APPSHELL).toContain('className="shell-foot"');
-    expect(APPSHELL).toContain('onClick={logout}');
+    expect(APPSHELL).toContain("<AccountMenu onLogout={logout} />");
     // 2026-10-30 委托人：身份行不显示「· 仅使用」权限标签
     expect(APPSHELL).not.toContain("仅使用");
     expect(APPSHELL).not.toContain("canBuildWiki");

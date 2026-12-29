@@ -175,7 +175,7 @@ def test_api_login_returns_identity_and_session(client, probe_routes, member):
     assert resp.status_code == 200, resp.text
     assert resp.json() == {
         "id": member.user_id, "name": "张三", "role": "member", "can_build_wiki": True,
-        "plugins": [], "token_quota": 100_000_000, "tokens_used": 0,
+        "phone": "13800000001", "plugins": [], "token_quota": 100_000_000, "tokens_used": 0,
     }
     # 会话 cookie 已经种上：同一条 client 再打要登录的接口就通了
     assert client.get(sessions).status_code == 200
@@ -189,7 +189,7 @@ def test_api_login_takes_a_json_body(client, member):
     assert resp.status_code == 200, resp.text
     assert resp.json() == {
         "id": member.user_id, "name": "张三", "role": "member", "can_build_wiki": True,
-        "plugins": [], "token_quota": 100_000_000, "tokens_used": 0,
+        "phone": "13800000001", "plugins": [], "token_quota": 100_000_000, "tokens_used": 0,
     }
 
 
@@ -577,6 +577,45 @@ def test_admin_renames_self_via_the_same_route(client, admin):
     resp = client.post("/api/me/rename", json={"name": "新管理员名"})
     assert resp.status_code == 200, resp.text
     assert fetch_one("SELECT name FROM users WHERE role = 'admin'")["name"] == "新管理员名"
+
+
+# --- 自助修改密码（2026-12-29） ------------------------------------------------
+
+
+def test_change_password_verifies_current_then_updates(client, member_login):
+    # 当前密码不对：400 人话，库不动
+    resp = client.post("/api/me/password", json={
+        "current_password": "wrong-pass", "new_password": "brand-new-1",
+    })
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "当前密码不对"
+    # 新密码太短（与注册同口径：至少 6 位）
+    assert client.post("/api/me/password", json={
+        "current_password": "member-local-1", "new_password": "123",
+    }).status_code == 400
+    # 成功
+    assert client.post("/api/me/password", json={
+        "current_password": "member-local-1", "new_password": "brand-new-1",
+    }).status_code == 200
+    # 当前会话不受影响（session 只存 uid）
+    assert client.get("/api/me").status_code == 200
+    # 新密码能登录，旧密码不行
+    assert client.post("/api/login", json={
+        "phone": "13800000001", "password": "brand-new-1",
+    }).status_code == 200
+    assert client.post("/api/login", json={
+        "phone": "13800000001", "password": "member-local-1",
+    }).status_code == 400
+
+
+def test_change_password_requires_login(client):
+    assert client.post("/api/me/password", json={
+        "current_password": "x", "new_password": "brand-new-1",
+    }).status_code == 401
+
+
+def test_me_carries_phone_for_the_profile_dialog(client, member_login):
+    assert client.get("/api/me").json()["phone"] == "13800000001"
 
 
 def test_reset_link_does_not_cross_namesakes(client, admin, conn, member):

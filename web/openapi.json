@@ -207,6 +207,22 @@
         "title": "LoginBody",
         "type": "object"
       },
+      "PasswordBody": {
+        "properties": {
+          "current_password": {
+            "default": "",
+            "title": "Current Password",
+            "type": "string"
+          },
+          "new_password": {
+            "default": "",
+            "title": "New Password",
+            "type": "string"
+          }
+        },
+        "title": "PasswordBody",
+        "type": "object"
+      },
       "PermissionBody": {
         "description": "成员建设权限（2026-10-30）：一个开关，摄入与改 wiki 共用。",
         "properties": {
@@ -1298,6 +1314,43 @@
           }
         },
         "summary": "Me"
+      }
+    },
+    "/api/me/password": {
+      "post": {
+        "description": "自助修改密码（2026-12-29）：先验当前密码，再设新密码。\n\n与注册同口径：新密码至少 6 位。当前密码不对 → 400 人话（不泄漏哈希细节）。\n改完当前会话不受影响（session 只存 uid）；其它设备的旧会话也仍在——真要踢下线\n是另一档功能，这里不做。忘记密码走管理员的重置链接，不经过这条。",
+        "operationId": "change_password_api_me_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change Password"
       }
     },
     "/api/me/rename": {

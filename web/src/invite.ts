@@ -29,6 +29,8 @@ export interface InviteInfo {
 export interface RegisterResponse {
   id: number;
   name: string;
+  /** 手机号（登录账号）；旧后端缺键按 "" 兜底。 */
+  phone?: string;
   role: string;
   /** 建设 wiki 的权限（重设链接走进来时是既有账号的值）；旧后端缺省按 true。 */
   can_build_wiki: boolean;

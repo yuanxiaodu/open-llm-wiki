@@ -134,10 +134,10 @@ def identity_payload(user, conn: sqlite3.Connection | None = None) -> dict:
     return {
         "id": int(_field(user, "id", 0)),
         "name": str(_field(user, "name", "")),
+        "phone": str(_field(user, "phone", "")),
         "role": str(_field(user, "role", "member")),
         "can_build_wiki": _flag(user, "can_build_wiki"),
         "plugins": plugins,
         "token_quota": state["token_quota"],
         "tokens_used": state["tokens_used"],
     }
-

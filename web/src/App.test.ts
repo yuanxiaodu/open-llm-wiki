@@ -37,6 +37,7 @@ describe("登录/注册写身份带额度/模块新字段（兜底同 normalizeI
       expect(src).toContain("plugins: Array.isArray(me.plugins) ? me.plugins : null");
       expect(src).toContain('token_quota: typeof me.token_quota === "number" ? me.token_quota : null');
       expect(src).toContain('tokens_used: typeof me.tokens_used === "number" ? me.tokens_used : 0');
+      expect(src).toContain('phone: typeof me.phone === "string" ? me.phone : ""');
       // 老钉子不动：can_build_wiki 的兜底写法仍在
       expect(src).toContain("can_build_wiki: me.can_build_wiki !== false");
     });

@@ -26,6 +26,8 @@
 export interface Identity {
   id: number;
   name: string;
+  /** 手机号（登录账号）；个人资料里只读展示。旧数据缺键按 "" 兜底。 */
+  phone: string;
   role: string;
   /** 能不能摄入材料 / 让智能体改 wiki；只有使用权限的成员为 false。 */
   can_build_wiki: boolean;
@@ -65,6 +67,7 @@ export function normalizeIdentity(raw: unknown): Identity | null {
   return {
     id: v.id,
     name: v.name,
+    phone: typeof v.phone === "string" ? v.phone : "",
     role: v.role,
     can_build_wiki: typeof flag === "boolean" ? flag : flag === 0 ? false : true,
     plugins,

@@ -40,6 +40,11 @@ class RenameBody(BaseModel):
     name: str = ""
 
 
+class PasswordBody(BaseModel):
+    current_password: str = ""
+    new_password: str = ""
+
+
 @router.post("/api/login")
 def login(body: LoginBody, request: Request, conn: sqlite3.Connection = Conn):
     ok, payload = auth.try_login(conn, body.phone, body.password)
@@ -82,6 +87,25 @@ def rename_me(body: RenameBody, conn: sqlite3.Connection = Conn, user=RequiredUs
         raise HTTPException(400, f"名字太长了（最长 {auth.NAME_MAX} 字）")
     auth.rename_member(conn, user["id"], name)
     return {"ok": True, "name": name}
+
+
+@router.post("/api/me/password")
+def change_password(body: PasswordBody, conn: sqlite3.Connection = Conn, user=RequiredUser):
+    """自助修改密码（2026-12-29）：先验当前密码，再设新密码。
+
+    与注册同口径：新密码至少 6 位。当前密码不对 → 400 人话（不泄漏哈希细节）。
+    改完当前会话不受影响（session 只存 uid）；其它设备的旧会话也仍在——真要踢下线
+    是另一档功能，这里不做。忘记密码走管理员的重置链接，不经过这条。
+    """
+    if not auth.verify_password(body.current_password, user["password_hash"]):
+        raise HTTPException(400, "当前密码不对")
+    if len(body.new_password) < 6:
+        raise HTTPException(400, "新密码至少 6 位")
+    conn.execute(
+        "UPDATE users SET password_hash = ? WHERE id = ?",
+        (auth.hash_password(body.new_password), user["id"]),
+    )
+    return {"ok": True}
 
 
 @router.get("/api/invites/{token}")
