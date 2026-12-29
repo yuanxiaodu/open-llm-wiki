@@ -352,6 +352,63 @@ def test_web_ingest_survives_raw_failure(client, conn, member_login, tmp_wiki, m
     assert (row["source_kind"], row["parse_status"]) == ("web", "done")
 
 
+def test_ingest_url_rejects_off_domain_material(client, conn, member_login, tmp_wiki,
+                                                monkeypatch):
+    """领域闸（2026-12-29）：域外网页 400 中文原因，upload/raw/FTS 一点不落。"""
+    from app.services import scope
+
+    _patch_fetch(monkeypatch)
+    monkeypatch.setattr(scope, "domain_text", lambda: "产品经理职业知识")
+    monkeypatch.setattr(
+        scope, "_call_model",
+        lambda messages: ({"relevant": False, "reason": "这是国际新闻"},
+                          {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}),
+    )
+    resp = client.post("/api/ingest/url", json={"url": "https://example.com/job"})
+    assert resp.status_code == 400
+    assert "与知识库领域无关" in resp.json()["error"]
+    assert conn.execute("SELECT COUNT(*) FROM upload_files").fetchone()[0] == 0
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fts_shared WHERE kind='upload'"
+    ).fetchone()[0] == 0
+    assert not list(tmp_wiki.glob("raw/articles/*"))
+    # 分类用量落账（kind=scope）：拒绝路径也先 commit 再抛
+    row = conn.execute(
+        "SELECT kind, total_tokens FROM token_usage ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    assert (row["kind"], row["total_tokens"]) == ("scope", 15)
+
+
+def test_ingest_url_scope_gate_passes_relevant_material(client, member_login, tmp_wiki,
+                                                        monkeypatch):
+    from app.services import scope
+
+    _patch_fetch(monkeypatch)
+    monkeypatch.setattr(scope, "domain_text", lambda: "产品经理职业知识")
+    monkeypatch.setattr(
+        scope, "_call_model",
+        lambda messages: ({"relevant": True, "reason": "领域内"}, None),
+    )
+    resp = client.post("/api/ingest/url", json={"url": "https://example.com/job"})
+    assert resp.status_code == 200, resp.text
+
+
+def test_ingest_url_scope_disabled_never_calls_classifier(client, member_login, tmp_wiki,
+                                                          monkeypatch):
+    """未配置领域时行为与从前一致：不打分类调用。"""
+    from app.services import scope
+
+    _patch_fetch(monkeypatch)
+    monkeypatch.setattr(scope, "domain_text", lambda: "")
+
+    def boom(messages):
+        raise AssertionError("审核关闭时不该打模型")
+
+    monkeypatch.setattr(scope, "_call_model", boom)
+    resp = client.post("/api/ingest/url", json={"url": "https://example.com/job"})
+    assert resp.status_code == 200, resp.text
+
+
 # --- 可选的搜索接口 POST /api/ingest/search ---------------------------------
 
 

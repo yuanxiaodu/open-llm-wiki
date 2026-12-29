@@ -92,6 +92,26 @@ def test_agent_instructions_carry_skill_then_library_state(conn, member, vault):
     assert "【回答格式】" in agent.instructions
 
 
+def test_agent_instructions_carry_domain_scope_when_configured(conn, member, vault, monkeypatch):
+    """配置了领域就注入【领域范围】块；审核关闭时不注入（与从前一致）。"""
+    from app.services import scope
+
+    monkeypatch.setattr(scope, "domain_text", lambda: "产品经理职业知识")
+    agent, _ctx = runner._build_agent(
+        conn, member.session_id, "张三", threading.Lock(), 0,
+    )
+    assert "【领域范围】" in agent.instructions
+    assert "产品经理职业知识" in agent.instructions
+    assert "永不沉淀" in agent.instructions
+
+    monkeypatch.setattr(scope, "domain_text", lambda: "")
+    agent, _ctx = runner._build_agent(
+        conn, member.session_id, "张三", threading.Lock(), 0,
+    )
+    # 技能正文本身就提到【领域范围】（"系统注入…时"），关闭与否要看注入块独有的句子。
+    assert "本知识库的领域：" not in agent.instructions
+
+
 # --- 2026-10-30：本轮权限（actor dict → AgentContext → instructions） ---------------
 
 

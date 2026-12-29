@@ -497,3 +497,63 @@ def test_cancelled_job_still_records_usage(conn, vault, member, monkeypatch, no_
     assert fetch_one(
         "SELECT total_tokens FROM token_usage WHERE job_id = ?", (job_id,)
     )["total_tokens"] == 120
+
+
+# --- 领域闸（2026-12-29） -----------------------------------------------------
+
+
+def test_run_job_rejects_off_domain_material(conn, vault, member, monkeypatch, no_spawn):
+    """整书领域闸：域外材料直接 failed，不归档 raw、不产候选/页；分类用量随 job 落账。"""
+    from app.services import scope
+    from tests.conftest import fetch_one
+
+    up_id = _upload(conn, member.user_id, "国际新闻：某地发生了某事。")
+    monkeypatch.setattr(scope, "domain_text", lambda: "产品经理职业知识")
+    monkeypatch.setattr(
+        scope, "_call_model",
+        lambda messages: ({"relevant": False, "reason": "纯新闻"},
+                          {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}),
+    )
+    job_id = _start(conn, up_id, actor_id=member.user_id)
+    document_ingest._run_job(job_id)
+
+    job = document_ingest.get_job(conn, job_id)
+    assert job["status"] == "failed"
+    assert "与知识库领域无关" in job["error"]
+    assert job["pages_created"] == 0
+    assert conn.execute(
+        "SELECT COUNT(*) FROM ingest_candidates WHERE job_id=?", (job_id,)
+    ).fetchone()[0] == 0
+    assert not list(vault.glob("raw/articles/*"))
+    row = fetch_one("SELECT * FROM token_usage WHERE job_id = ?", (job_id,))
+    assert row is not None and row["kind"] == "document_ingest"
+    assert row["total_tokens"] == 15
+
+
+def test_run_job_scope_failure_fails_open(conn, vault, member, monkeypatch, no_spawn):
+    """分类器故障放行（fail-open）：job 照常跑完，不被审核拖垮。"""
+    from app.services import scope
+
+    up_id = _upload(conn, member.user_id, "产品经理要用数据说话。")
+    monkeypatch.setattr(scope, "domain_text", lambda: "产品经理职业知识")
+
+    def boom(messages):
+        raise RuntimeError("上游炸了")
+
+    monkeypatch.setattr(scope, "_call_model", boom)
+    _model_stub(monkeypatch, {"pages": []})
+    job_id = _start(conn, up_id, actor_id=member.user_id)
+    document_ingest._run_job(job_id)
+    assert document_ingest.get_job(conn, job_id)["status"] == "done"
+
+
+def test_prompt_messages_carry_domain_filter_only_when_configured(monkeypatch):
+    """块级领域过滤只在配置了领域时进提示词（混合材料的无关块靠它）。"""
+    from app.services import scope
+
+    monkeypatch.setattr(scope, "domain_text", lambda: "产品经理职业知识")
+    messages = document_ingest._prompt_messages("书", "块内容", 1, 1, [], [])
+    assert "知识库领域：产品经理职业知识" in messages[1]["content"]
+    monkeypatch.setattr(scope, "domain_text", lambda: "")
+    messages = document_ingest._prompt_messages("书", "块内容", 1, 1, [], [])
+    assert "知识库领域" not in messages[1]["content"]

@@ -106,6 +106,11 @@ def test_skill_keeps_the_hard_rules():
     assert "外部客户端（MCP 委托）" in text
     assert "不直接写页" in text
     assert "origin='mcp'" in text
+    # 领域相关性审核（2026-12-29）：无关提问提示+引导、域外不沉淀、不绕摄入闸。
+    assert "领域范围" in text
+    assert "与领域无关" in text
+    assert "永不沉淀" in text
+    assert "绕过摄入闸" in text
 
 
 def test_skill_never_reintroduces_private_chat_isolation():

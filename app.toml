@@ -26,6 +26,14 @@ rules = """
 - 先 search 再写页。
 """
 
+# [scope]
+# domain = "这个知识库记录什么（领域内描述）"
+# examples = ["领域内示例问题一", "领域内示例问题二"]
+# 领域相关性审核：domain 非空时，无关提问会被提示超出领域并给提问引导，
+# 摄入入口（网页/长文档/粘贴文字）会拒绝域外材料。不写 domain 时回退
+# SCHEMA.md 的 ## Domain 节（占位"（待补充"视为未填）；两处都空 = 审核关闭。
+# examples 用于引导提问；不写就取欢迎卡（ask/find/digest）的示例。
+
 # [ingest]
 # system_prompt 可选；不写就用内置模板（引用 site.name）。
 

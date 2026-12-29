@@ -103,6 +103,32 @@ def test_mcp_server_name_is_configurable(tmp_path):
     assert load_wiki_config(cfg).mcp_server_name == "wiki"
 
 
+def test_scope_config_is_parsed_and_validated(tmp_path):
+    """[scope] domain/examples 进配置；坏形状启动即报错；不写为空（审核回退 SCHEMA 或关闭）。"""
+    from app.wiki_config import WikiConfigError, load_wiki_config
+
+    cfg = tmp_path / "app.toml"
+    cfg.write_text(
+        '[scope]\ndomain = "产品经理职业知识"\nexamples = ["问题一", "问题二"]\n',
+        encoding="utf-8",
+    )
+    config = load_wiki_config(cfg)
+    assert config.scope_domain == "产品经理职业知识"
+    assert config.scope_examples == ("问题一", "问题二")
+
+    cfg.write_text('[site]\nname = "某站"\n', encoding="utf-8")
+    config = load_wiki_config(cfg)
+    assert config.scope_domain == ""
+    assert config.scope_examples == ()
+
+    cfg.write_text('[scope]\ndomain = 123\n', encoding="utf-8")
+    with pytest.raises(WikiConfigError):
+        load_wiki_config(cfg)
+    cfg.write_text('[scope]\nexamples = "不是数组"\n', encoding="utf-8")
+    with pytest.raises(WikiConfigError):
+        load_wiki_config(cfg)
+
+
 def test_site_api_reads_settings_at_request_time(client, monkeypatch):
     """接线钉在"每请求现读 settings"上，不是 import 时的快照。
 

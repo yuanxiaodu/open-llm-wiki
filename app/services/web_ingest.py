@@ -158,7 +158,18 @@ def ingest_url(conn, url: str, user_id: int, actor: str) -> dict:
     下载），解析文本另写一份给检索/引注校验用。raw 归档是旁路：失败只记日志，raw_path 给 None。
     """
     page = fetch_page(url)
-    from . import search, uploads  # 懒导入：uploads 反向依赖本模块之外的东西，避免环
+    from . import scope, search, uploads  # 懒导入：uploads 反向依赖本模块之外的东西，避免环
+
+    # 领域闸（2026-12-29）：先判相关性再去重/落盘——域外材料一点不落
+    # （upload 行、raw、FTS 都没有）。agent 工具 / MCP / HTTP API 三条路共用这一闸。
+    verdict = scope.check_relevance(page["text"], title=page["title"])
+    scope.record_usage(conn, user_id, verdict.get("usage"))
+    if not verdict["relevant"]:
+        conn.commit()  # 分类用量先落账再拒绝：拒绝路径没有别的写
+        raise WebIngestError(
+            f"这份网页与知识库领域无关：{verdict['reason'] or '不属于本库记录范围'}。没有摄入。"
+            f"可以摄入与「{scope.domain_hint()}」相关的材料。"
+        )
 
     canonical = canonical_url(page["url"])
     prior = conn.execute("SELECT * FROM upload_files WHERE source_kind='web' ORDER BY id DESC").fetchall()

@@ -15,7 +15,7 @@ from collections import defaultdict
 
 from ..config import settings
 from ..db import connect, utcnow
-from . import quota
+from . import quota, scope
 from ..wiki import serialize, store
 from ..wiki_config import get_config
 
@@ -189,6 +189,13 @@ def _prompt_messages(doc_title: str, chunk: str, index: int, total: int,
     """给模型的两条消息：系统规则 + 这一块材料与输出 schema。"""
     titles = "、".join(existing_titles) if existing_titles else "（还是空的）"
     tags = "、".join(taxonomy) if taxonomy else "（SCHEMA 里没有 taxonomy，tags 一律留空）"
+    # 领域过滤（2026-12-29）：整书闸在 _run_job 开头把整本域外的材料挡下；
+    # 混合材料（域内书里的无关章节）靠这条块级规则过滤。审核关闭时不加。
+    domain = scope.domain_text()
+    domain_rule = (
+        f"7. 知识库领域：{domain}。本块中与领域无关的内容不产出候选；整块无关就输出 {{\"pages\":[]}}。\n"
+        if domain else ""
+    )
     schema = (
         '{"pages":[{"title":"页面标题（2-120 字）",'
         '"page_type":"entity|concept|comparison|query",'
@@ -208,7 +215,8 @@ def _prompt_messages(doc_title: str, chunk: str, index: int, total: int,
         f"3. sources 写这一块材料的 raw 路径（不知道就留空）；不要编造出处。\n"
         f"4. page_type 只许 entity/concept/comparison/query 四种。\n"
         f"5. 多来源综合时在对应段落末尾写 `^[raw/路径]` 段落来源标记（路径来自 sources）；不要写 `[^c1]` 脚注。\n"
-        f"6. 最多输出 {MAX_PAGES_PER_CHUNK} 个主题候选（后续统一合并）；这一块没有值得写的事实就输出 {{\"pages\":[]}}。\n\n"
+        f"6. 最多输出 {MAX_PAGES_PER_CHUNK} 个主题候选（后续统一合并）；这一块没有值得写的事实就输出 {{\"pages\":[]}}。\n"
+        f"{domain_rule}\n"
         f"输出 JSON 的形状：\n{schema}\n\n"
         f"材料块正文：\n<<<\n{chunk}\n>>>"
     )
@@ -783,6 +791,19 @@ def _run_job(job_id: int) -> None:
                 upload_id = int(upload["id"])
                 filename = upload["orig_filename"] or "材料"
                 actor = _actor_name(conn, job["actor_id"])
+                # 领域闸（2026-12-29）：整书相关性审核，域外直接 failed——不归档 raw、
+                # 不产候选/页。分类调用计入 metrics，随 job 一起落账（_record_usage）。
+                # 放 worker 而非 start_job：请求路径不阻塞，retry_job 自动复用同一闸。
+                verdict = scope.check_relevance(text, title=job["title"] or filename)
+                usage = verdict.get("usage")
+                if usage:
+                    _METRICS.current["model_calls"] += 1
+                    _METRICS.current["prompt_tokens"] += usage["input_tokens"]
+                    _METRICS.current["completion_tokens"] += usage["output_tokens"]
+                if not verdict["relevant"]:
+                    _finish(conn, job_id, "failed",
+                            error=f"材料与知识库领域无关：{verdict['reason'] or '不属于本库记录范围'}。没有摄入。")
+                    return
                 raw_rel = _raw_path_for(upload_id, filename)
                 if raw_rel is None:
                     archived = store.ingest_raw_upload(conn, upload_id, filename, text, actor)

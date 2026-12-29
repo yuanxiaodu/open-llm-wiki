@@ -27,6 +27,13 @@ def ingest_message(conn, session_id: int, actor_id: int, actor: str,
     if previous:
         archived = uploads.ingest_raw(conn, previous["id"], previous["orig_filename"], actor)
         return {"upload_id": previous["id"], "raw_path": archived, "message_id": row["id"], "unchanged": True}
+    # 领域闸（2026-12-29）：新归档前判相关性；已归档的 unchanged 早退不受影响。
+    from . import scope
+    verdict = scope.check_relevance(row["content"])
+    scope.record_usage(conn, actor_id, verdict.get("usage"))
+    if not verdict["relevant"]:
+        conn.commit()  # 分类用量先落账再拒绝：拒绝路径没有别的写
+        raise ValueError(f"这段文字与知识库领域无关：{verdict['reason'] or '不属于本库记录范围'}。没有归档。")
     filename = f"message-{row['id']}.txt"
     saved = uploads.save_upload(conn, row["id"], actor_id,
         UploadFile(filename=filename, file=BytesIO(row["content"].encode("utf-8"))))

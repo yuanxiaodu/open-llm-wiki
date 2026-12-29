@@ -663,6 +663,42 @@ def test_ingest_url_tool_stores_material_and_reports_next_step(conn, tmp_wiki, m
     assert web_ingest is tools.web_ingest
 
 
+def test_ingest_text_rejects_off_domain_message(conn, tmp_wiki, member, monkeypatch):
+    """领域闸：域外文字拒绝归档，一点不落 message 来源的材料。"""
+    from app.agent import tools
+    from app.services import scope
+
+    monkeypatch.setattr(scope, "domain_text", lambda: "产品经理职业知识")
+    monkeypatch.setattr(
+        scope, "_call_model",
+        lambda messages: ({"relevant": False, "reason": "与领域无关"}, None),
+    )
+    out = _call(tools.ingest_text, conn, {}, session_id=member.session_id,
+                actor_name="张三", user_id=member.user_id)
+    assert "与知识库领域无关" in out, out
+    assert conn.execute(
+        "SELECT COUNT(*) FROM upload_files WHERE source_kind='message'"
+    ).fetchone()[0] == 0
+
+
+def test_ingest_text_archives_relevant_message(conn, tmp_wiki, member, monkeypatch):
+    from app.agent import tools
+    from app.services import scope
+
+    monkeypatch.setattr(scope, "domain_text", lambda: "产品经理职业知识")
+    monkeypatch.setattr(
+        scope, "_call_model",
+        lambda messages: ({"relevant": True, "reason": "领域内"}, None),
+    )
+    out = _call(tools.ingest_text, conn, {}, session_id=member.session_id,
+                actor_name="张三", user_id=member.user_id)
+    assert out.startswith("已摄入真实消息："), out
+    row = conn.execute(
+        "SELECT source_kind FROM upload_files ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    assert row["source_kind"] == "message"
+
+
 def test_web_search_tool_lists_sources_and_points_at_ingest_url(conn, tmp_wiki, member,
                                                                   monkeypatch):
     """web_search 工具：DeepSeek 搜索被 monkeypatch，返回逐条「标题｜URL」并提示先摄入。"""

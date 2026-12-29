@@ -55,7 +55,7 @@ from openai.types.responses import ResponseCompletedEvent, ResponseTextDeltaEven
 
 from ..db import utcnow
 from ..config import settings
-from ..services import chat as chat_service, git_sync, quota
+from ..services import chat as chat_service, git_sync, quota, scope
 from ..services.llm import make_model, model_settings
 from ..wiki import lint as wiki_lint
 from ..wiki_config import get_config
@@ -464,7 +464,12 @@ def _permission_state(can_build_wiki: bool) -> str:
 
 
 def _base_instructions() -> str:
-    """技能正文 + app.toml 里可选的 agent persona / rules。"""
+    """技能正文 + app.toml 里可选的 agent persona / rules + 领域范围（配置了领域时）。
+
+    领域块放这里而不是 _build_agent 单拼：主 agent、超轮 wrap_up、修复轮都经
+    _base_instructions，一处注入三处继承；审核关闭时 scope.instructions() 为空，
+    行为与从前一致。
+    """
     config = get_config()
     parts: list[str] = []
     if config.agent_persona.strip():
@@ -472,6 +477,9 @@ def _base_instructions() -> str:
     parts.append(BASE_STYLE)
     if config.agent_rules.strip():
         parts.append(config.agent_rules.strip())
+    scope_text = scope.instructions()
+    if scope_text:
+        parts.append(scope_text)
     return "\n\n".join(parts)
 
 

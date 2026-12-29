@@ -441,3 +441,22 @@ def test_ingest_url_default_starts_compile_task(world, fake_turn, fake_fetch):
                 ).fetchone()["n"]
                 assert count == 1
     _run(scenario())
+
+
+def test_guide_carries_domain_scope(world, monkeypatch):
+    """guide 输出【领域范围】块与域外拒绝规则；审核关闭时不出现。"""
+    from app.services import scope
+
+    async def scenario():
+        async with app.router.lifespan_context(app):
+            async with _mcp_session(world.tokens["reader"]) as session:
+                monkeypatch.setattr(scope, "domain_text", lambda: "")
+                out = _text(await session.call_tool("guide", {}))
+                # GUIDE_EXTERNAL 本身就提到【领域范围】，关闭与否看注入块独有的句子。
+                assert "本知识库的领域：" not in out
+                monkeypatch.setattr(scope, "domain_text", lambda: "产品经理职业知识")
+                out = _text(await session.call_tool("guide", {}))
+                assert "【领域范围】" in out
+                assert "产品经理职业知识" in out
+                assert "域外材料会被摄入闸拒绝" in out
+    _run(scenario())

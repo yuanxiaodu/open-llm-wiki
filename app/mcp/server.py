@@ -30,7 +30,7 @@ from mcp.types import ToolAnnotations
 from ..agent import tools as wiki_tools
 from ..config import settings
 from ..db import connect
-from ..services import agent_tasks
+from ..services import agent_tasks, scope
 from ..wiki import store
 from ..wiki_config import get_config
 from .auth import McpIdentity, WikiTokenVerifier, identity_from_claims
@@ -117,6 +117,9 @@ def guide() -> str:
     from ..agent import runner  # 延迟导入：避免装配期的重依赖链
 
     parts = [f"【知识库】{settings.site_name}", runner._library_state()]
+    scope_text = scope.instructions()
+    if scope_text:
+        parts.append(scope_text)
     if ident.kind == "api":
         parts.append(GUIDE_EXTERNAL)
     else:
@@ -140,7 +143,9 @@ GUIDE_EXTERNAL = """【外部客户端工序】
 5. 你不直接写页：write_page/edit_page/delete_page 不对外部客户端开放。wiki 标准由
    服务端统一保证；你负责理解用户意图、读取核对、发起委托、汇报结果。
 6. 权限与网页一致：令牌所属账号没有建设权限时，摄入与写类委托会被拒绝，
-   只能查询/阅读/沉淀 query/comparison。"""
+   只能查询/阅读/沉淀 query/comparison。
+7. 领域相关性：本库有领域范围（见上方【领域范围】）。域外材料会被摄入闸拒绝；
+   无关提问请引导用户问领域内问题，不要委托域外内容。"""
 
 
 @wiki_mcp.tool(annotations=_READ_ONLY)

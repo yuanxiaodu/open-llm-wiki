@@ -668,3 +668,93 @@ def test_migration_0009_adds_ingest_jobs_to_populated_old_db(tmp_path, monkeypat
         conn.rollback()
     finally:
         conn.close()
+
+
+def test_migration_0017_extends_usage_kind_on_populated_old_db(tmp_path, monkeypatch):
+    """0017：token_usage 的 kind 白名单加 'scope'（重建表）；旧行逐字保留，旧约束不丢。
+
+    与 0007/0009 同一手法：先只让 runner 看见 0017 之前的迁移，灌几条旧 kind 的账，
+    再让 runner 看见全部补跑 0017。重建表要钉三件事：数据一字不动、新 kind 写得进、
+    白名单外的 kind 照样拒（CHECK 没在重建时弄丢），索引也补回来了。
+    """
+    import shutil
+    import sqlite3
+
+    from app import db as db_module
+    from app.db import connect, init_db, utcnow
+
+    legacy_dir = tmp_path / "legacy_migrations"
+    legacy_dir.mkdir()
+    legacy_names = sorted(
+        path.name for path in db_module.MIGRATIONS_DIR.glob("*.sql")
+        if path.name < "0017"
+    )
+    assert "0016_user_mcp_permission.sql" in legacy_names, legacy_names
+    for name in legacy_names:
+        shutil.copy(db_module.MIGRATIONS_DIR / name, legacy_dir / name)
+
+    db_path = tmp_path / "legacy.sqlite3"
+    real_dir = db_module.MIGRATIONS_DIR
+    monkeypatch.setattr(db_module, "MIGRATIONS_DIR", legacy_dir)
+    try:
+        init_db(db_path)
+    finally:
+        monkeypatch.setattr(db_module, "MIGRATIONS_DIR", real_dir)
+
+    now = utcnow()
+    conn = connect(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO users (id, name, phone, password_hash, role, created_at)"
+            " VALUES (1, '管理员', '13900000001', 'scrypt$x', 'admin', ?)", (now,)
+        )
+        conn.execute(
+            "INSERT INTO token_usage (id, user_id, kind, session_id, message_id, job_id,"
+            " input_tokens, output_tokens, total_tokens, created_at)"
+            " VALUES (1, 1, 'chat', 7, 9, NULL, 100, 20, 120, ?)", (now,)
+        )
+        conn.execute(
+            "INSERT INTO token_usage (id, user_id, kind, job_id,"
+            " input_tokens, output_tokens, total_tokens, created_at)"
+            " VALUES (2, NULL, 'document_ingest', 3, 200, 40, 240, ?)", (now,)
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    init_db(db_path)  # 真 runner 补跑 0017
+
+    conn = connect(db_path)
+    try:
+        applied = [row["name"] for row in conn.execute("SELECT name FROM _migrations")]
+        assert "0017_scope_usage_kind.sql" in applied, applied
+
+        # 旧行逐字保留（连 id 都不变）
+        rows = [dict(r) for r in conn.execute(
+            "SELECT id, user_id, kind, session_id, message_id, job_id,"
+            " input_tokens, output_tokens, total_tokens FROM token_usage ORDER BY id")]
+        assert rows == [
+            {"id": 1, "user_id": 1, "kind": "chat", "session_id": 7, "message_id": 9,
+             "job_id": None, "input_tokens": 100, "output_tokens": 20, "total_tokens": 120},
+            {"id": 2, "user_id": None, "kind": "document_ingest", "session_id": None,
+             "message_id": None, "job_id": 3, "input_tokens": 200, "output_tokens": 40,
+             "total_tokens": 240},
+        ], rows
+
+        # 新 kind 写得进；白名单外的照样拒
+        conn.execute(
+            "INSERT INTO token_usage (user_id, kind, input_tokens, output_tokens,"
+            " total_tokens, created_at) VALUES (1, 'scope', 10, 5, 15, ?)", (now,)
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO token_usage (user_id, kind, total_tokens, created_at)"
+                " VALUES (1, '不是这个类型', 1, ?)", (now,)
+            )
+        conn.rollback()
+
+        indexes = {row["name"] for row in conn.execute("PRAGMA index_list(token_usage)")}
+        assert "idx_token_usage_user" in indexes, indexes
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        conn.close()

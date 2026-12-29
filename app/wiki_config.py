@@ -8,6 +8,7 @@ It holds non-secret, versioned settings:
 - site name and one-line description;
 - human-readable labels for the four fixed page types;
 - optional agent persona / rules;
+- optional domain scope (what this knowledge base is about, example questions);
 - the system prompt used by long-document ingestion;
 - the welcome cards shown in the chat empty state;
 - plugin enablement and plugin options.
@@ -98,6 +99,8 @@ class WikiConfig:
     type_labels: dict[str, str]
     agent_persona: str
     agent_rules: str
+    scope_domain: str
+    scope_examples: tuple[str, ...]
     ingest_system_prompt: str
     welcome_build: tuple[WelcomeAction, ...]
     welcome_readonly: tuple[WelcomeAction, ...]
@@ -207,6 +210,8 @@ def _defaults(source: Path | None = None) -> WikiConfig:
         type_labels=dict(DEFAULT_TYPE_LABELS),
         agent_persona=DEFAULT_AGENT_PERSONA,
         agent_rules=DEFAULT_AGENT_RULES,
+        scope_domain="",
+        scope_examples=(),
         ingest_system_prompt=_default_ingest_prompt(DEFAULT_SITE_NAME),
         welcome_build=DEFAULT_BUILD_ACTIONS,
         welcome_readonly=DEFAULT_READONLY_ACTIONS,
@@ -232,6 +237,7 @@ def load_wiki_config(path: Path | None = None) -> WikiConfig:
 
     site = _table(data, "site")
     agent = _table(data, "agent")
+    scope = _table(data, "scope")
     ingest = _table(data, "ingest")
     ui = _table(data, "ui")
     type_labels_raw = _table(ui, "type_labels") if "type_labels" in ui else {}
@@ -257,6 +263,10 @@ def load_wiki_config(path: Path | None = None) -> WikiConfig:
 
     persona = _string(agent.get("persona"), "agent.persona", DEFAULT_AGENT_PERSONA)
     agent_rules = _rules(agent.get("rules"), "agent.rules")
+    # 领域相关性审核（2026-12-29）：domain 空时回退 SCHEMA.md 的 ## Domain 节
+    # （见 services/scope.py），两处都空 = 审核关闭。examples 只用于提问引导。
+    scope_domain = _string(scope.get("domain"), "scope.domain", "")
+    scope_examples = _string_list(scope.get("examples"), "scope.examples", ())
     ingest_prompt = _string(
         ingest.get("system_prompt"),
         "ingest.system_prompt",
@@ -297,6 +307,8 @@ def load_wiki_config(path: Path | None = None) -> WikiConfig:
         type_labels=type_labels,
         agent_persona=persona,
         agent_rules=agent_rules,
+        scope_domain=scope_domain,
+        scope_examples=scope_examples,
         ingest_system_prompt=ingest_prompt,
         welcome_build=build_actions,
         welcome_readonly=readonly_actions,
