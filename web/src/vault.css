@@ -1463,6 +1463,17 @@
   white-space: nowrap;
 }
 
+/* 自定义 Key 小徽标（2026-12-29）：额度文案后跟一颗，浅绿底深绿字，与站点绿同族。 */
+.quota-key-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(31, 122, 92, 0.1);
+  color: #1f7a5c;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .user-row .plugin-toggles {
   display: inline-flex;
   flex-wrap: wrap;
@@ -2074,7 +2085,7 @@
   white-space: nowrap;
 }
 
-/* 账户菜单（2026-12-29，Codex 式）：用户名钮 + 右侧额度表；菜单向上弹（底部位置）。 */
+/* 账户菜单（2026-12-29，Codex 式）：用户名钮 + 右侧额度圆环；菜单向上弹（底部位置）。 */
 .account-wrap {
   display: flex;
   align-items: center;
@@ -2117,6 +2128,7 @@
 
 .account-quota {
   flex: none;
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2134,6 +2146,31 @@
   color: #2f5d50;
 }
 
+/* 额度圆环的悬浮提示（2026-12-29）：按钮上方深底白字小条；hover/键盘聚焦都显示。
+   pointer-events: none——提示只给人看，不挡点击；文案与 aria-label 同一句（quotaTipText）。 */
+.quota-tip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #1c1917;
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  z-index: 30;
+}
+
+.account-quota:hover .quota-tip,
+.account-quota:focus-visible .quota-tip {
+  opacity: 1;
+  visibility: visible;
+}
+
 .account-menu {
   top: auto;
   bottom: calc(100% + 6px);
@@ -2148,17 +2185,35 @@
   font-weight: 600;
 }
 
-.quota-bar {
-  height: 6px;
-  border-radius: 3px;
-  background: #ececec;
-  overflow: hidden;
+/* 额度节摘要（2026-12-29）：大圆环与「剩余 X」大字/已用文案并排（替代旧 quota-bar）。 */
+.quota-summary {
+  display: flex;
+  align-items: center;
+  gap: 16px;
 }
 
-.quota-bar span {
-  display: block;
-  height: 100%;
-  background: #1f7a5c;
+.quota-summary .quota-big {
+  margin: 0 0 4px;
+}
+
+/* 自定义模型 Key 表单（#quota 节下方）：与上方额度展示用一条细线分开；
+   复用 .field/.input/.banner/.acts 令牌。 */
+.llm-key-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line, #ececec);
+}
+
+.llm-key-form h2 {
+  margin: 0 0 2px;
+  font-size: 15px;
+}
+
+.llm-key-form .acts {
+  margin-top: 10px;
 }
 
 /* 个人设置页（2026-12-29，Codex 式）：左设置菜单 + 右具体页面；独立布局不包 AppShell。

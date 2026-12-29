@@ -20,6 +20,9 @@ invites **合并两种用途**（2026-10-30 委托人反馈：成员页原来成
   users 行的 token_quota/tokens_used 随 SELECT * 自动带出；管理员恒无限，不能被改。
 - **插件模块**：`PATCH .../plugins` 整组替换拒绝列表（无行=全部可见，默认开放）；
   GET 给每个用户附 denied_plugins。管理员恒有全部模块，不能被收回。
+- **自定义模型 Key 标志**（迁移 0019）：GET 给每个用户附 custom_llm_key（bool）——
+  管理员能看到谁在用自己的 Key（配了的人不受额度限制）。**只给标志，不给密钥**：
+  密钥在独立表 user_llm_keys，SELECT * FROM users 带不出来，HTTP 只回掩码。
 """
 
 from __future__ import annotations
@@ -77,6 +80,15 @@ def members(conn: sqlite3.Connection = Conn, user=RequiredAdmin):
         pass
     for person in users:
         person["denied_plugins"] = denied.get(int(person["id"]), [])
+    # 按用户的自定义 Key 标志（缺表回退空：旧库还没迁移时不 500）。
+    keyed: set[int] = set()
+    try:
+        for row in conn.execute("SELECT user_id FROM user_llm_keys"):
+            keyed.add(int(row["user_id"]))
+    except sqlite3.OperationalError:
+        pass
+    for person in users:
+        person["custom_llm_key"] = int(person["id"]) in keyed
     invites = [
         dict(r) for r in conn.execute("SELECT * FROM invites ORDER BY id DESC")
     ]

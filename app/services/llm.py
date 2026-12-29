@@ -1,5 +1,12 @@
 """DeepSeek 的 OpenAI 兼容客户端 —— S2 起只干三件事：装配模型、拼思考开关、翻译错误。
 
+2026-12-29 起多一件事：**按用户的自定义 Key 路由**（迁移 0019 / llm_keys 服务）。
+入口（runner.run_turn / uploads.finalize_upload / document_ingest._run_job /
+web_ingest 与 text_ingest 的领域审核段）现查 llm_keys.get 并挂进 contextvar；
+装配点经 client_config() 读——override 优先，否则站点 settings。contextvar 的先例
+是 quota.collecting（身份在调用链上游、签名里没有身份）；MCP 回环是 HTTP，context
+不过去，所以各服务入口自解析，不靠继承。
+
 S1 那套自己拼 messages、自己迭代 chunk 的 `stream_text` / `chat_json` 删掉了（连带
 同步的 `OpenAI` client）：S2 的模型调用整条交给 OpenAI Agents SDK（app/agent/runner.py），
 循环、工具、流式事件都是它的活。这一层只剩 SDK 需要的一个 `Model` 对象、一份
@@ -16,6 +23,8 @@ S1 那套自己拼 messages、自己迭代 chunk 的 `stream_text` / `chat_json`
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
 from openai import APIStatusError, AsyncOpenAI, OpenAIError
@@ -40,6 +49,56 @@ class LLMError(Exception):
     """上游的其它故障（5xx、连不上、超时、没配 key）。"""
 
 
+# --- 自定义 Key 的上下文（先例：quota.collecting 的 contextvar 汇） ----------------
+
+_OVERRIDE: ContextVar[dict | None] = ContextVar("openllmwiki_llm_override", default=None)
+
+
+def current_override() -> dict | None:
+    """当前上下文的自定义 Key 配置（{base_url, api_key, model}）；没挂就是 None。"""
+    return _OVERRIDE.get()
+
+
+def set_override(config: dict | None):
+    """挂配置，返回还原 token（与 reset_override 成对）。
+
+    给 run_turn / _run_job 那种长 try/finally 结构用：挂 with 要把整段重排缩进，
+    token 手法只动两头。短调用段用 using_override。
+    """
+    return _OVERRIDE.set(config)
+
+
+def reset_override(token) -> None:
+    _OVERRIDE.reset(token)
+
+
+@contextmanager
+def using_override(config: dict | None):
+    """开一个自定义 Key 上下文：块内的模型装配走 config（None = 站点配置）。
+
+    与 quota.collecting 同口径：嵌套开汇内层覆盖外层，退出还原。contextvar 不自动
+    跨线程——media 的线程池已用 copy_context 传汇，override 同路继承；ingest worker
+    是裸线程，由 _run_job 自己现查现挂。
+    """
+    token = _OVERRIDE.set(config)
+    try:
+        yield
+    finally:
+        _OVERRIDE.reset(token)
+
+
+def client_config() -> tuple[str, str, str]:
+    """这一次调用的 (api_key, base_url, model)：自定义 Key 优先，否则站点 settings。
+
+    四处装配（make_model / vision / scope / document_ingest）读配置的**唯一出口**，
+    别各自读 _OVERRIDE——判据只留一处。
+    """
+    cfg = _OVERRIDE.get()
+    if cfg is not None:
+        return cfg["api_key"], cfg["base_url"], cfg["model"]
+    return settings.llm_api_key, settings.llm_base_url, settings.text_model
+
+
 def make_model() -> OpenAIChatCompletionsModel:
     """装配 SDK 要的那个 chat-completions 模型（计划 Task 4 的口径）。
 
@@ -54,16 +113,17 @@ def make_model() -> OpenAIChatCompletionsModel:
     一类不必连带把整个 agents 拖进来。先判 key 再 import，是为了"没配 key"这句人话
     不被一句 ImportError 顶掉——那是运维最先撞上的一种错。
     """
-    if not settings.llm_api_key:
+    api_key, base_url, model = client_config()
+    if not api_key:
         raise LLMError("LLM_API_KEY（旧名 DEEPSEEK_API_KEY） 没配。复制 .env.example 填上")
     from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
 
     client = AsyncOpenAI(
-        api_key=settings.llm_api_key,
-        base_url=settings.llm_base_url,
+        api_key=api_key,
+        base_url=base_url,
         max_retries=0,
     )
-    return OpenAIChatCompletionsModel(model=settings.text_model, openai_client=client)
+    return OpenAIChatCompletionsModel(model=model, openai_client=client)
 
 
 def model_settings() -> ModelSettings:
@@ -88,6 +148,12 @@ def model_settings() -> ModelSettings:
     """
     from agents import ModelSettings
 
+    if current_override() is not None:
+        # 自定义 Key 按标准 OpenAI 兼容对待：不发 DeepSeek 专属的 thinking 参数
+        # （OpenAI 官方端点会拒未知参数）。include_usage 仍是承重的——计量靠它。
+        # 代价：自带 DeepSeek 端点且默认开思考的用户，带 tools 的请求可能被上游
+        # 400——设置页文案提示选非思考模型（计划假设）。
+        return ModelSettings(include_usage=True)
     return ModelSettings(
         include_usage=True,
         extra_body={"thinking": {"type": settings.llm_thinking}},

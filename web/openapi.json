@@ -190,6 +190,28 @@
         "title": "IngestUrlBody",
         "type": "object"
       },
+      "LlmKeyBody": {
+        "description": "自定义模型 Key（OpenAI 兼容）。api_key 空串 = 沿用已存 Key（未配置过则 400）。",
+        "properties": {
+          "api_key": {
+            "default": "",
+            "title": "Api Key",
+            "type": "string"
+          },
+          "base_url": {
+            "default": "",
+            "title": "Base Url",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "title": "LlmKeyBody",
+        "type": "object"
+      },
       "LoginBody": {
         "description": "两个字段都给默认空串：漏填时走 auth.try_login 的人话 400，而不是 422。",
         "properties": {
@@ -1329,6 +1351,73 @@
           }
         },
         "summary": "Me"
+      }
+    },
+    "/api/me/llm-key": {
+      "delete": {
+        "description": "移除自己的 Key（幂等）：恢复本站额度约束——累计用量不清零，可能当场用尽。",
+        "operationId": "delete_llm_key_api_me_llm_key_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Delete Llm Key"
+      },
+      "get": {
+        "description": "读自己的自定义 Key 配置：只回掩码（api_key_masked），全量 key 永不离库。\n\n未配置返回 null。前端额度节据此预填 base_url/model 并显示掩码。",
+        "operationId": "get_llm_key_api_me_llm_key_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Llm Key"
+      },
+      "put": {
+        "description": "设置/覆盖自己的 Key：校验失败 400 中文人话；成功回掩码视图。\n\n生效即时：下一轮对话/摄入就走用户自己的端点（各入口现查 llm_keys.get），\n额度闸 bypass（quota.check_entry）；身份 payload 折算成无限形状。",
+        "operationId": "put_llm_key_api_me_llm_key_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LlmKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Llm Key"
       }
     },
     "/api/me/password": {

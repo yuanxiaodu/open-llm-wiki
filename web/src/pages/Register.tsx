@@ -89,6 +89,7 @@ export function Register() {
         plugins: Array.isArray(me.plugins) ? me.plugins : null,
         token_quota: typeof me.token_quota === "number" ? me.token_quota : null,
         tokens_used: typeof me.tokens_used === "number" ? me.tokens_used : 0,
+        custom_llm_key: me.custom_llm_key === true,
       });
       navigate("/", { replace: true });
     } catch (err) {

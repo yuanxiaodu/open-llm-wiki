@@ -15,7 +15,7 @@ from collections import defaultdict
 
 from ..config import settings
 from ..db import connect, utcnow
-from . import quota, scope
+from . import llm, llm_keys, quota, scope
 from ..wiki import serialize, store
 from ..wiki_config import get_config
 
@@ -268,25 +268,34 @@ def _invoke_model(messages: list[dict]) -> dict:
 
 
 def _call_model(messages: list[dict]) -> dict:
-    """调一次 DeepSeek chat.completions，返回解析后的 dict（测试 monkeypatch 它）。"""
-    if not settings.llm_api_key:
+    """调一次 chat.completions，返回解析后的 dict（测试 monkeypatch 它）。
+
+    配置经 llm.client_config()：job 触发者配了自定义 Key 时走他自己的端点
+    （_run_job 现查现挂）；此时不发 DeepSeek 专属的 thinking 参数（与 llm.model_settings
+    同口径：OpenAI 官方端点拒未知参数）。
+    """
+    api_key, base_url, model = llm.client_config()
+    if not api_key:
         raise DocumentIngestError("LLM_API_KEY（旧名 DEEPSEEK_API_KEY） 没配，长文摄入跑不了")
     from openai import OpenAI
 
     with OpenAI(
-        api_key=settings.llm_api_key,
-        base_url=settings.llm_base_url,
+        api_key=api_key,
+        base_url=base_url,
         max_retries=0,
         timeout=MODEL_TIMEOUT,
     ) as client:
+        extra = {} if llm.current_override() is not None else {
+            # 思考模式默认开，带 tools/长文本的请求都会因此变慢甚至被上游打回；摄入不需要思考。
+            "extra_body": {"thinking": {"type": "disabled"}},
+        }
         response = client.chat.completions.create(
-            model=settings.text_model,
+            model=model,
             messages=messages,
             temperature=MODEL_TEMPERATURE,
             max_tokens=MODEL_MAX_TOKENS,
             response_format={"type": "json_object"},
-            # 思考模式默认开，带 tools/长文本的请求都会因此变慢甚至被上游打回；摄入不需要思考。
-            extra_body={"thinking": {"type": "disabled"}},
+            **extra,
         )
     metrics = getattr(_METRICS, "current", None)
     if metrics is not None and response.usage is not None:
@@ -459,12 +468,13 @@ def _check_actor_quota(conn: sqlite3.Connection, actor_id) -> None:
 
     用尽抛 quota.QuotaBlocked：start_job/retry_job 入口由路由翻 403（MCP 工具翻失败串），
     _run_job 块边界抛出则收口成 job failed（_human_error 认它，人话进 error 列）。
+    自定义 Key（迁移 0019）：check_entry 统一 bypass——配了 Key 的触发者不拦。
     """
     if actor_id is None:
         return
     row = conn.execute("SELECT * FROM users WHERE id = ?", (actor_id,)).fetchone()
     if row is not None:
-        quota.check(row)
+        quota.check_entry(conn, row)
 
 
 def _record_usage(conn: sqlite3.Connection, job_id: int, actor_id) -> None:
@@ -756,6 +766,7 @@ def _run_job(job_id: int) -> None:
     """
     conn = connect()
     actor_id = None
+    override_token = None
     try:
         with _RUN_LOCK:
             job = _job_row(conn, job_id)
@@ -765,6 +776,12 @@ def _run_job(job_id: int) -> None:
                 # 排队期间被取消 / 已被别的执行者领走：直接退出，不改别人的状态。
                 return
             actor_id = job["actor_id"]
+            # 自定义 Key（迁移 0019）：worker 是裸线程（contextvar 不继承），按 job
+            # 触发者现查现挂；外层 finally 还原——worker 串行跑多个 job，不许串用
+            # 上一个用户的 Key。token 手法而非 with：避免整段重排缩进。
+            override_token = llm.set_override(
+                llm_keys.get(conn, actor_id) if actor_id is not None else None
+            )
             event = _cancel_event(job_id)
             if event.is_set():
                 _finish(conn, job_id, "cancelled")
@@ -903,6 +920,8 @@ def _run_job(job_id: int) -> None:
                 except Exception:  # noqa: BLE001 - 连 error 都写不进去时只能记日志
                     logger.exception("长文摄入：任务 %s 的失败状态也没写进去", job_id)
     finally:
+        if override_token is not None:
+            llm.reset_override(override_token)
         try:
             _record_usage(conn, job_id, actor_id)
         except Exception:  # noqa: BLE001 - 记账是旁路，不许拖垮 job 收尾

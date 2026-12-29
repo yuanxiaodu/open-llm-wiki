@@ -2,9 +2,12 @@
 
 三件事：
 
-1. **判据**（`check` / `state`）：终身累计，默认 100M（迁移 0015 的列默认值），
-   管理员恒无限（判据用 access.is_admin，与 can_build_wiki 同口径）。额度用尽只挡
-   "新消耗"（发消息、MCP 委托、长文摄入），阅读不受影响——拦的是入口，不是账号。
+1. **判据**（`check` / `check_entry` / `state`）：终身累计，默认 1M（迁移 0018 起的
+   列默认值；0015–0017 时期是 100M），管理员恒无限（判据用 access.is_admin，与
+   can_build_wiki 同口径）。额度用尽只挡"新消耗"（发消息、MCP 委托、长文摄入），
+   阅读不受影响——拦的是入口，不是账号。**自定义 Key bypass**：配置了自定义模型
+   Key（llm_keys，迁移 0019）的用户走 check_entry 直接过——调用走他自己的端点，
+   不消耗本站额度；用量照记（第 2 条不变式不破），移除 Key 后按累计恢复拦截。
 2. **记账**（`record` / `reset_usage`）：token_usage 账本 + users.tokens_used 累计，
    同一事务里写，`tokens_used == SUM(total_tokens)` 是不变式；管理员清零走一条
    kind='reset' 的负调整行，历史可审计。**不 commit，调用方提交**（与 site_settings
@@ -31,7 +34,7 @@ from . import access
 
 logger = logging.getLogger("openllmwiki.quota")
 
-DEFAULT_TOKEN_QUOTA = 100_000_000
+DEFAULT_TOKEN_QUOTA = 1_000_000
 
 
 class QuotaBlocked(Exception):
@@ -47,7 +50,7 @@ def _blocked_text(used: int, quota: int) -> str:
 
 def _quota_value(user):
     """读额度列：**NULL 是有意义的值（无限）**，与"缺列"分开——access._field 把
-    None 当缺失回退默认，这里不能复用（否则管理员授予的无限会被读成 100M）。
+    None 当缺失回退默认，这里不能复用（否则管理员授予的无限会被读成 1M）。
     缺列（旧库/裸行）才回退默认额度。
     """
     try:
@@ -85,6 +88,21 @@ def check(user) -> None:
     used = int(access._field(user, "tokens_used", 0))
     if used >= int(quota):
         raise QuotaBlocked(_blocked_text(used, int(quota)))
+
+
+def check_entry(conn: sqlite3.Connection, user) -> None:
+    """入口预检 + 自定义 Key bypass：配了 Key 直接过，否则走 check。
+
+    四处入口（chat POST / runner 兜底 / MCP 委托 / 摄入 job）的**唯一判据**：
+    各处只调它，别另写一份 bypass 判断。Key 现查（llm_keys.get），缺表回 None
+    → 照旧 check，旧库行为不变。user 仍须是现查的行（check 的口径）。
+    """
+    from . import llm_keys
+
+    uid = access._field(user, "id", None)
+    if uid is not None and llm_keys.get(conn, int(uid)) is not None:
+        return
+    check(user)
 
 
 def record(

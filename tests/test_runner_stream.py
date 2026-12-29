@@ -1021,6 +1021,63 @@ def _spy_connect() -> _OverlapSpyConn:
     return conn
 
 
+# --- 自定义 Key（迁移 0019）：路由 + 额度 bypass ----------------------------------
+
+
+def test_custom_key_routes_the_turn_to_the_users_own_endpoint(fresh_db, mock_openai):
+    """配了 Key：装配走用户自己的端点。站点配置指到不可达地址——误用站点配置
+    这一轮必失败（连接错封口）；线上收到的 model 名是自定义的那个。"""
+    sid = fresh_db["session_id"]
+    mock_openai.reset(mode="text_only")
+    custom_base = settings.llm_base_url  # mock 服务器（fixture 已把站点配置指过去）
+    _set_settings(llm_base_url="http://127.0.0.1:9/v1", text_model="site-model")
+    writer = connect()
+    try:
+        writer.execute(
+            "INSERT INTO user_llm_keys (user_id, base_url, api_key, model, updated_at)"
+            " VALUES (?, ?, 'my-key', 'custom-model', '2026-01-01T00:00:00+00:00')",
+            (fresh_db["user_id"], custom_base),
+        )
+        writer.commit()
+        _run(runner.run_turn(writer, sid, {"id": fresh_db["user_id"], "name": "张三"}))
+    finally:
+        writer.close()
+    row = _agent_row(sid)
+    assert row["truncated"] == 0
+    assert row["content"] == "".join(TURN2_TEXT)
+    assert mock_openai.requests
+    assert all(r["model"] == "custom-model" for r in mock_openai.requests)
+
+
+def test_exhausted_quota_with_custom_key_still_runs_and_meters(fresh_db, mock_openai):
+    """额度用尽 + 配了 Key：轮照常跑（check_entry bypass），用量照记账本。"""
+    sid = fresh_db["session_id"]
+    mock_openai.reset(mode="text_only", usage=(10, 5, 15))
+    writer = connect()
+    try:
+        writer.execute(
+            "UPDATE users SET tokens_used = token_quota WHERE id = ?",
+            (fresh_db["user_id"],),
+        )
+        writer.execute(
+            "INSERT INTO user_llm_keys (user_id, base_url, api_key, model, updated_at)"
+            " VALUES (?, ?, 'my-key', 'custom-model', '2026-01-01T00:00:00+00:00')",
+            (fresh_db["user_id"], settings.llm_base_url),
+        )
+        writer.commit()
+        _run(runner.run_turn(writer, sid, {"id": fresh_db["user_id"], "name": "张三"}))
+    finally:
+        writer.close()
+    row = _agent_row(sid)
+    assert row["truncated"] == 0 and row["content"] == "".join(TURN2_TEXT)
+    assert _events(sid) == []  # 没有额度 system 事件
+    ledger = _read(
+        "SELECT total_tokens FROM token_usage WHERE user_id = ? AND kind = 'chat'",
+        (fresh_db["user_id"],),
+    )
+    assert ledger == [{"total_tokens": 15}]  # 记账不 bypass
+
+
 # --- 三条兜底：429 / 断流 / 内部异常 --------------------------------------------
 
 

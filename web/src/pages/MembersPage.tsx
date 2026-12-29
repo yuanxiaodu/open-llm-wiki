@@ -633,6 +633,9 @@ export function MembersPage() {
                               ) : (
                                 <span className="quota-cell">
                                   {quotaLabel(user)}
+                                  {user.custom_llm_key && (
+                                    <span className="quota-key-badge">自定义 Key</span>
+                                  )}
                                   <button
                                     type="button"
                                     className="btn mini"

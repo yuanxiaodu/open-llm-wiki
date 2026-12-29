@@ -1,22 +1,23 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { apiGet, apiPost, errText, setIdentity } from "../api.ts";
-import type { Identity } from "../api.ts";
+import { apiDelete, apiGet, apiPost, apiPut, errText, refreshIdentity, setIdentity } from "../api.ts";
 import { useIdentity } from "../useIdentity.ts";
 import { formatTokens, validMemberName } from "../members.ts";
+import { Modal } from "../components/Modal.tsx";
+import { QuotaRing } from "../components/QuotaRing.tsx";
 import { McpPanel } from "./McpPanel.tsx";
 
 // 个人设置页（2026-12-29，Codex 式）：左设置菜单 + 右具体页面，顶部「返回应用」。
 // 账户菜单（AppShell 底部用户名）的各项导航到这里，**不再弹窗**：
 //   #profile 个人资料（改姓名 / 手机号只读）
 //   #password 密码（自助改密）
-//   #quota   Token 额度（剩余/已用/上限；管理员=无限）
+//   #quota   Token 额度（圆环 + 剩余/已用/上限；管理员=无限）+ 自定义模型 Key 管理
 //   #mcp     MCP 接入（自助签发/吊销自己的令牌；McpPanel mode="own"）
 //
 // 独立布局（不包 AppShell，与 Login/Register 同档）：设置菜单不是应用导航，
 // 移动端收成横向滚动条。hash 深链激活节（MembersPage 同范式）。
-// 身份是 /api/me 快照；额度节挂载时现拉一次拿最新数。
+// 身份是 /api/me 快照；额度节挂载时 refreshIdentity 拿最新数，并预填自定义 Key 表单。
 
 type Section = "profile" | "password" | "quota" | "mcp";
 
@@ -31,6 +32,14 @@ function sectionFromHash(hash: string): Section {
   const key = hash.replace("#", "");
   const found = SECTIONS.find((s) => s.key === key);
   return found === undefined ? "profile" : found.key;
+}
+
+/** GET/PUT /api/me/llm-key 的视图：后端**永不返回全量 Key**，只给掩码。 */
+interface LlmKeyView {
+  base_url: string;
+  model: string;
+  api_key_masked: string;
+  updated_at: string;
 }
 
 export function SettingsPage() {
@@ -49,6 +58,16 @@ export function SettingsPage() {
   const [confirmPw, setConfirmPw] = useState("");
   const [pwBusy, setPwBusy] = useState(false);
   const [pwMsg, setPwMsg] = useState<{ level: "ok" | "err"; text: string } | null>(null);
+  // 自定义模型 Key（#quota 节）：keyView 是掩码视图；apiKey 输入恒空起步，
+  // 留空提交=沿用已保存的 Key（未配置过时必填，后端也会 400 兜底）。
+  const [keyView, setKeyView] = useState<LlmKeyView | null>(null);
+  const [baseUrl, setBaseUrl] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [model, setModel] = useState("");
+  const [keyBusy, setKeyBusy] = useState(false);
+  const [keyMsg, setKeyMsg] = useState<{ level: "ok" | "err"; text: string } | null>(null);
+  const [removeOpen, setRemoveOpen] = useState(false);
+  const [removeError, setRemoveError] = useState("");
 
   // 换节时把表单状态摆好（姓名跟身份；密码清空；消息清掉）
   useEffect(() => {
@@ -58,10 +77,20 @@ export function SettingsPage() {
     setNewPw("");
     setConfirmPw("");
     setPwMsg(null);
+    setKeyMsg(null);
+    setApiKey("");
+    setRemoveOpen(false);
+    setRemoveError("");
     if (section === "quota") {
-      // 额度要此刻的数：现拉一次 /api/me 刷新身份快照。
-      void apiGet<Identity>("/api/me")
-        .then((fresh) => setIdentity(fresh))
+      // 额度要此刻的数：refreshIdentity 与快照比对、变了才写回（不空转重渲染）。
+      void refreshIdentity();
+      // 自定义 Key 表单预填：后端只回掩码视图（未配置=null）；baseUrl/model 跟视图走。
+      apiGet<LlmKeyView | null>("/api/me/llm-key")
+        .then((view) => {
+          setKeyView(view);
+          setBaseUrl(view?.base_url ?? "");
+          setModel(view?.model ?? "");
+        })
         .catch(() => {});
     }
     // me 只取初值用（姓名），不进依赖：身份刷新不该重置正在编辑的表单
@@ -106,11 +135,64 @@ export function SettingsPage() {
     }
   }, [pwBusy, curPw, newPw, confirmPw]);
 
+  const saveLlmKey = useCallback(async (e: FormEvent) => {
+    e.preventDefault();
+    if (keyBusy) return;
+    const base = baseUrl.trim();
+    const mdl = model.trim();
+    const key = apiKey.trim();
+    // 前端预检：base_url/model 必填；未配置时 apiKey 必填（已配置时留空=沿用已保存
+    // 的 Key；未配置过还传空串后端会 400，这里先拦一道省一次往返）。
+    if (base === "" || mdl === "" || (keyView === null && key === "")) return;
+    setKeyBusy(true);
+    setKeyMsg(null);
+    try {
+      const view = await apiPut<LlmKeyView>("/api/me/llm-key", {
+        base_url: base,
+        api_key: key,
+        model: mdl,
+      });
+      setKeyView(view);
+      setApiKey(""); // 全量 Key 不留前端：保存成功即清空输入
+      // 配置后后端把 token_quota 折算为 null：刷新身份，圆环与额度节即时切到无限语义。
+      void refreshIdentity();
+      setKeyMsg({ level: "ok", text: "自定义模型 Key 已保存。" });
+    } catch (err) {
+      setKeyMsg({ level: "err", text: errText(err, "Key 没保存成") });
+    } finally {
+      setKeyBusy(false);
+    }
+  }, [keyBusy, baseUrl, model, apiKey, keyView]);
+
+  const removeLlmKey = useCallback(async () => {
+    if (keyBusy) return;
+    setKeyBusy(true);
+    setRemoveError("");
+    try {
+      await apiDelete<{ ok: boolean }>("/api/me/llm-key");
+      setKeyView(null);
+      setBaseUrl("");
+      setApiKey("");
+      setModel("");
+      setRemoveOpen(false);
+      // 移除后恢复本站额度约束（累计用量不清零）：刷新身份拿回折算后的 token_quota。
+      void refreshIdentity();
+      setKeyMsg({ level: "ok", text: "自定义 Key 已移除，恢复本站额度约束。" });
+    } catch (err) {
+      // 失败不关弹窗：后端人话摆在弹窗里（Modal 的 error），人还能再试或取消
+      setRemoveError(errText(err, "Key 没移除成"));
+    } finally {
+      setKeyBusy(false);
+    }
+  }, [keyBusy]);
+
   if (me === null) return null;
   const quota = me.token_quota ?? null;
   const used = me.tokens_used ?? 0;
   const remaining = quota === null ? null : Math.max(0, quota - used);
-  const pct = quota === null || quota <= 0 ? 0 : Math.min(100, Math.round((used / quota) * 100));
+  // 与 saveLlmKey 的预检同一条规则：base_url/model 非空，未配置时 apiKey 也非空。
+  const llmKeyReady =
+    baseUrl.trim() !== "" && model.trim() !== "" && (keyView !== null || apiKey.trim() !== "");
 
   return (
     <div className="settings-layout">
@@ -226,18 +308,106 @@ export function SettingsPage() {
         {section === "quota" && (
           <div className="settings-form">
             {quota === null ? (
-              <p className="setting-note">无限额度，不受限制。</p>
+              <p className="setting-note">
+                {me.custom_llm_key
+                  ? "自定义 Key 生效中，不受本站额度限制。"
+                  : "无限额度，不受限制。"}
+              </p>
             ) : (
-              <>
-                <p className="quota-big">剩余 {formatTokens(remaining ?? 0)}</p>
-                <div className="quota-bar" role="img" aria-label={`已用 ${pct}%`}>
-                  <span style={{ width: `${pct}%` }} />
+              <div className="quota-summary">
+                <QuotaRing used={used} quota={quota} customKey={me.custom_llm_key} size={72} />
+                <div>
+                  <p className="quota-big">剩余 {formatTokens(remaining ?? 0)}</p>
+                  <p className="setting-note">
+                    已用 {formatTokens(used)} / 上限 {formatTokens(quota)}。
+                    用尽后阅读保留，发消息与摄入材料找管理员提额。
+                  </p>
                 </div>
+              </div>
+            )}
+
+            {/* 自定义模型 Key：有限/无限额度都显示。配置后后端把 token_quota 折算为
+                null（无限语义），身份刷新后上面的展示自动切到无限分支。 */}
+            <form className="llm-key-form" onSubmit={(e) => void saveLlmKey(e)}>
+              <h2>自定义模型 Key</h2>
+              <p className="setting-note">
+                添加后，你的对话与摄入将使用你自己的模型服务，不再消耗本站 Token 额度。
+                端点需兼容 OpenAI；若用 DeepSeek，请选非思考模型（思考模式与工具调用不兼容）。
+              </p>
+              {keyMsg !== null && (
+                <div className={`banner ${keyMsg.level === "ok" ? "info" : "err"}`} role="status">
+                  {keyMsg.text}
+                </div>
+              )}
+              <label className="field" htmlFor="settings-llm-base-url">
+                Base URL
+              </label>
+              <input
+                id="settings-llm-base-url"
+                className="input"
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder="https://api.example.com/v1"
+              />
+              <label className="field" htmlFor="settings-llm-model">
+                模型
+              </label>
+              <input
+                id="settings-llm-model"
+                className="input"
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                placeholder="模型名（如 qwen-plus）"
+              />
+              <label className="field" htmlFor="settings-llm-key">
+                API Key
+              </label>
+              <input
+                id="settings-llm-key"
+                className="input"
+                type="password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                autoComplete="off"
+                placeholder={keyView === null ? "必填" : "留空则沿用已保存的 Key"}
+              />
+              {keyView !== null && (
                 <p className="setting-note">
-                  已用 {formatTokens(used)} / 上限 {formatTokens(quota)}。
-                  用尽后阅读保留，发消息与摄入材料找管理员提额。
+                  已配置：{keyView.api_key_masked}。API Key 留空则沿用已保存的 Key。
                 </p>
-              </>
+              )}
+              <div className="acts">
+                <button type="submit" className="btn pri" disabled={keyBusy || !llmKeyReady}>
+                  {keyBusy ? "保存中…" : "保存"}
+                </button>
+                {keyView !== null && (
+                  <button
+                    type="button"
+                    className="btn danger"
+                    disabled={keyBusy}
+                    onClick={() => {
+                      setRemoveError("");
+                      setRemoveOpen(true);
+                    }}
+                  >
+                    移除自定义 Key
+                  </button>
+                )}
+              </div>
+            </form>
+
+            {removeOpen && (
+              <Modal
+                title="移除自定义模型 Key？"
+                confirmLabel="移除"
+                danger
+                busy={keyBusy}
+                error={removeError}
+                onConfirm={() => void removeLlmKey()}
+                onClose={() => setRemoveOpen(false)}
+              >
+                <p className="consequence">移除后恢复本站额度约束，累计用量不清零。</p>
+              </Modal>
             )}
           </div>
         )}

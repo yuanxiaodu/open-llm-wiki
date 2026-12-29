@@ -42,6 +42,8 @@ export interface RegisterResponse {
   tokens_used?: number;
   /** MCP 接入权限；旧后端缺省按 true。 */
   can_use_mcp?: boolean;
+  /** 自定义模型 Key（2026-12-29）；旧后端缺键按 false。 */
+  custom_llm_key?: boolean;
 }
 
 /** 一套表单文案。isReset 留着给页面做别的分支（例如成功后的去向）。 */

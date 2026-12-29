@@ -108,8 +108,9 @@ def test_identity_payload_carries_plugins_and_quota(client, conn, member, fake_p
     row = _row(member.user_id)
     payload = access.identity_payload(row, conn)
     assert payload["plugins"] == ["book"]
-    assert payload["token_quota"] == 100_000_000
+    assert payload["token_quota"] == 1_000_000
     assert payload["tokens_used"] == 0
+    assert payload["custom_llm_key"] is False
     _deny(conn, member.user_id)
     assert access.identity_payload(_row(member.user_id), conn)["plugins"] == []
 
@@ -171,9 +172,10 @@ def test_members_list_carries_quota_and_denials(client, admin, member, conn, fak
     _deny(conn, member.user_id)
     body = client.get("/api/members").json()
     by_id = {u["id"]: u for u in body["users"]}
-    assert by_id[member.user_id]["token_quota"] == 100_000_000
+    assert by_id[member.user_id]["token_quota"] == 1_000_000
     assert by_id[member.user_id]["tokens_used"] == 0
     assert by_id[member.user_id]["denied_plugins"] == ["book"]
+    assert by_id[member.user_id]["custom_llm_key"] is False
     admin_id = fetch_one("SELECT id FROM users WHERE role = 'admin'")["id"]
     assert by_id[admin_id]["denied_plugins"] == []
 

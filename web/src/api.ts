@@ -14,7 +14,7 @@
 //
 // 身份存 sessionStorage（不是 localStorage）：关标签页即退，和 cookie session
 // 的生命周期观感一致。键名 "identity"，值 {id,name,role,can_build_wiki,plugins,
-// token_quota,tokens_used}。
+// token_quota,tokens_used,custom_llm_key}。
 
 /**
  * sessionStorage 里的身份条目。
@@ -39,6 +39,8 @@ export interface Identity {
   token_quota: number | null;
   /** 终身累计已用 token。 */
   tokens_used: number;
+  /** 配置了自定义模型 Key；true 时后端把 token_quota 折算为 null，不受本站额度限制。 */
+  custom_llm_key: boolean;
 }
 
 const IDENTITY_KEY = "identity";
@@ -53,6 +55,8 @@ const IDENTITY_KEY = "identity";
  * 额度/模块三个新键（2026-12-28）同一条纪律：旧数据没有它们时 plugins 按 null
  * （不限）、token_quota 按 null（无限）、tokens_used 按 0——不能因为旧快照把人
  * 瞬间锁成"额度用完"或"一个模块都没有"。
+ * custom_llm_key（2026-12-29）缺键按 false：旧快照没配过自定义 Key，不能凭空
+ * 把人说成"不受额度限制"。
  */
 export function normalizeIdentity(raw: unknown): Identity | null {
   if (typeof raw !== "object" || raw === null) return null;
@@ -77,6 +81,7 @@ export function normalizeIdentity(raw: unknown): Identity | null {
     plugins,
     token_quota: typeof quota === "number" && Number.isFinite(quota) ? quota : null,
     tokens_used: typeof used === "number" && Number.isFinite(used) ? used : 0,
+    custom_llm_key: v.custom_llm_key === true,
   };
 }
 
@@ -135,6 +140,25 @@ export function clearIdentity(): void {
   sessionStorage.removeItem(IDENTITY_KEY);
   cachedIdentity = null;
   notifyIdentity();
+}
+
+/**
+ * 静默刷新身份快照：GET /api/me → normalizeIdentity → **变了才** setIdentity。
+ *
+ * 用途：让侧栏额度圆环与用量行跟上后台消耗——每轮对话收尾（Chat.tsx）、
+ * AccountMenu 的 60s 轮询与窗口聚焦、设置页额度节挂载都调它。
+ * 与当前快照 JSON.stringify 比对后才写：轮询大多数时候用量没变，无条件写回
+ * 会通知订阅者、让全站白重渲染一遍（外部 store 只在值真变时才该动）。
+ * 出错静默：401 由 apiGet 内部兜底（清身份、跳登录），网络抖动不该打扰页面。
+ */
+export async function refreshIdentity(): Promise<void> {
+  try {
+    const fresh = normalizeIdentity(await apiGet<Identity>("/api/me"));
+    if (fresh === null) return;
+    if (JSON.stringify(fresh) !== JSON.stringify(getIdentity())) setIdentity(fresh);
+  } catch {
+    // 401 已在 apiGet 里处理；其余错误（断网/5xx）下一轮再刷就是
+  }
 }
 
 /**
@@ -277,6 +301,15 @@ export function apiGet<T>(path: string): Promise<T> {
 export function apiPost<T>(path: string, body?: unknown): Promise<T> {
   return request<T>(path, {
     method: "POST",
+    body: body === undefined ? undefined : JSON.stringify(body),
+    json: body !== undefined,
+  });
+}
+
+/** PUT（自定义模型 Key /api/me/llm-key 用）：与 apiPatch 同形状，JSON body。 */
+export function apiPut<T>(path: string, body?: unknown): Promise<T> {
+  return request<T>(path, {
+    method: "PUT",
     body: body === undefined ? undefined : JSON.stringify(body),
     json: body !== undefined,
   });

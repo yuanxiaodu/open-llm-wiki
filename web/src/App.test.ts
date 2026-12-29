@@ -41,6 +41,8 @@ describe("登录/注册写身份带额度/模块新字段（兜底同 normalizeI
       expect(src).toContain("can_use_mcp: me.can_use_mcp !== false");
       // 老钉子不动：can_build_wiki 的兜底写法仍在
       expect(src).toContain("can_build_wiki: me.can_build_wiki !== false");
+      // 自定义模型 Key（2026-12-29）：缺键/非 true 一律 false
+      expect(src).toContain("custom_llm_key: me.custom_llm_key === true");
     });
   }
 });

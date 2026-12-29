@@ -10,6 +10,7 @@ import {
   canBuildWiki,
   clearIdentity,
   errText,
+  refreshIdentity,
 } from "../api.ts";
 import { useIdentity } from "../useIdentity.ts";
 import { useSiteName } from "../site.ts";
@@ -504,6 +505,9 @@ export function Chat() {
       setLive(null);
       return;
     }
+
+    // 用量在封口时落账：每轮收尾刷新身份，让侧栏额度圆环与输入区用量行即时跟上。
+    void refreshIdentity();
 
     // 真模式：重拉详情对齐落库态。正文、工具卡与横幅都以库里为准（详情带 events，
     // blocks.ts 的 db-wins）；extras 只兜库里没有的那一种（只活在流上的 stream_timeout）。

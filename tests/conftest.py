@@ -37,6 +37,7 @@ TABLES = (
     "site_settings",
     "token_usage",
     "user_plugin_denials",
+    "user_llm_keys",
     "citation_checks",
     "fts_shared",
     "upload_files",

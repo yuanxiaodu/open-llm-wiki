@@ -281,6 +281,28 @@ export interface paths {
      */
     get: operations["me_api_me_get"];
   };
+  "/api/me/llm-key": {
+    /**
+     * Get Llm Key
+     * @description 读自己的自定义 Key 配置：只回掩码（api_key_masked），全量 key 永不离库。
+     *
+     * 未配置返回 null。前端额度节据此预填 base_url/model 并显示掩码。
+     */
+    get: operations["get_llm_key_api_me_llm_key_get"];
+    /**
+     * Put Llm Key
+     * @description 设置/覆盖自己的 Key：校验失败 400 中文人话；成功回掩码视图。
+     *
+     * 生效即时：下一轮对话/摄入就走用户自己的端点（各入口现查 llm_keys.get），
+     * 额度闸 bypass（quota.check_entry）；身份 payload 折算成无限形状。
+     */
+    put: operations["put_llm_key_api_me_llm_key_put"];
+    /**
+     * Delete Llm Key
+     * @description 移除自己的 Key（幂等）：恢复本站额度约束——累计用量不清零，可能当场用尽。
+     */
+    delete: operations["delete_llm_key_api_me_llm_key_delete"];
+  };
   "/api/me/password": {
     /**
      * Change Password
@@ -625,6 +647,27 @@ export interface components {
     IngestUrlBody: {
       /** Url */
       url: string;
+    };
+    /**
+     * LlmKeyBody
+     * @description 自定义模型 Key（OpenAI 兼容）。api_key 空串 = 沿用已存 Key（未配置过则 400）。
+     */
+    LlmKeyBody: {
+      /**
+       * Api Key
+       * @default
+       */
+      api_key?: string;
+      /**
+       * Base Url
+       * @default
+       */
+      base_url?: string;
+      /**
+       * Model
+       * @default
+       */
+      model?: string;
     };
     /**
      * LoginBody
@@ -1464,6 +1507,64 @@ export interface operations {
    * 整页加载也会来刷一次，管理员改了权限/额度/模块之后不用重新登录。
    */
   me_api_me_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+    };
+  };
+  /**
+   * Get Llm Key
+   * @description 读自己的自定义 Key 配置：只回掩码（api_key_masked），全量 key 永不离库。
+   *
+   * 未配置返回 null。前端额度节据此预填 base_url/model 并显示掩码。
+   */
+  get_llm_key_api_me_llm_key_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+    };
+  };
+  /**
+   * Put Llm Key
+   * @description 设置/覆盖自己的 Key：校验失败 400 中文人话；成功回掩码视图。
+   *
+   * 生效即时：下一轮对话/摄入就走用户自己的端点（各入口现查 llm_keys.get），
+   * 额度闸 bypass（quota.check_entry）；身份 payload 折算成无限形状。
+   */
+  put_llm_key_api_me_llm_key_put: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LlmKeyBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Delete Llm Key
+   * @description 移除自己的 Key（幂等）：恢复本站额度约束——累计用量不清零，可能当场用尽。
+   */
+  delete_llm_key_api_me_llm_key_delete: {
     responses: {
       /** @description Successful Response */
       200: {

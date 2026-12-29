@@ -176,7 +176,8 @@ def test_api_login_returns_identity_and_session(client, probe_routes, member):
     assert resp.json() == {
         "id": member.user_id, "name": "张三", "role": "member", "can_build_wiki": True,
         "phone": "13800000001", "can_use_mcp": True,
-        "plugins": [], "token_quota": 100_000_000, "tokens_used": 0,
+        "plugins": [], "token_quota": 1_000_000, "tokens_used": 0,
+        "custom_llm_key": False,
     }
     # 会话 cookie 已经种上：同一条 client 再打要登录的接口就通了
     assert client.get(sessions).status_code == 200
@@ -191,7 +192,8 @@ def test_api_login_takes_a_json_body(client, member):
     assert resp.json() == {
         "id": member.user_id, "name": "张三", "role": "member", "can_build_wiki": True,
         "phone": "13800000001", "can_use_mcp": True,
-        "plugins": [], "token_quota": 100_000_000, "tokens_used": 0,
+        "plugins": [], "token_quota": 1_000_000, "tokens_used": 0,
+        "custom_llm_key": False,
     }
 
 

@@ -25,6 +25,8 @@ interface LoginResponse {
   token_quota?: number | null;
   tokens_used?: number;
   can_use_mcp?: boolean;
+  /** 自定义模型 Key（2026-12-29）；旧后端缺键按 false。 */
+  custom_llm_key?: boolean;
 }
 
 export function Login() {
@@ -57,6 +59,7 @@ export function Login() {
         plugins: Array.isArray(me.plugins) ? me.plugins : null,
         token_quota: typeof me.token_quota === "number" ? me.token_quota : null,
         tokens_used: typeof me.tokens_used === "number" ? me.tokens_used : 0,
+        custom_llm_key: me.custom_llm_key === true,
       });
       navigate("/", { replace: true });
     } catch (err) {

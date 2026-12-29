@@ -58,7 +58,7 @@ async def _start_on_loop(identity, instruction: str, task_id: int | None) -> dic
         ).fetchone()
         if user_row is not None:
             try:
-                quota.check(user_row)
+                quota.check_entry(conn, user_row)
             except quota.QuotaBlocked as exc:
                 raise TaskError(str(exc)) from exc
         if task_id is not None:

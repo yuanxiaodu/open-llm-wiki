@@ -19,6 +19,7 @@ import {
   normalizeIdentity,
   readErrorEnvelope,
 } from "./api.ts";
+import API from "./api.ts?raw";
 
 describe("fallbackMessage：后端没给人话时才用它，且不暴露状态码", () => {
   it("0（网络层压根没连上）→「连不上服务器」", () => {
@@ -116,12 +117,14 @@ describe("normalizeIdentity / canBuildWiki：旧数据不把所有人锁成只�
       {
         id: 1, name: "张三", role: "member", can_build_wiki: false,
         phone: "", can_use_mcp: true, plugins: null, token_quota: null, tokens_used: 0,
+        custom_llm_key: false,
       },
     );
     expect(normalizeIdentity({ id: 1, name: "张三", role: "admin", can_build_wiki: true })).toEqual(
       {
         id: 1, name: "张三", role: "admin", can_build_wiki: true,
         phone: "", can_use_mcp: true, plugins: null, token_quota: null, tokens_used: 0,
+        custom_llm_key: false,
       },
     );
   });
@@ -138,6 +141,7 @@ describe("normalizeIdentity / canBuildWiki：旧数据不把所有人锁成只�
       plugins: null,
       token_quota: null,
       tokens_used: 0,
+      custom_llm_key: false,
     });
   });
 
@@ -159,14 +163,17 @@ describe("normalizeIdentity / canBuildWiki：旧数据不把所有人锁成只�
     expect(canBuildWiki({
       id: 1, name: "管理员", role: "admin", can_build_wiki: false,
       phone: "", can_use_mcp: true, plugins: null, token_quota: null, tokens_used: 0,
+      custom_llm_key: false,
     })).toBe(true);
     expect(canBuildWiki({
       id: 2, name: "成员", role: "member", can_build_wiki: true,
       phone: "", can_use_mcp: true, plugins: null, token_quota: null, tokens_used: 0,
+      custom_llm_key: false,
     })).toBe(true);
     expect(canBuildWiki({
       id: 2, name: "成员", role: "member", can_build_wiki: false,
       phone: "", can_use_mcp: true, plugins: null, token_quota: null, tokens_used: 0,
+      custom_llm_key: false,
     })).toBe(false);
   });
 });
@@ -183,6 +190,7 @@ describe("normalizeIdentity：额度/模块新字段兜底（2026-12-28，旧数
       plugins: null,
       token_quota: null,
       tokens_used: 0,
+      custom_llm_key: false,
     });
   });
 
@@ -193,6 +201,7 @@ describe("normalizeIdentity：额度/模块新字段兜底（2026-12-28，旧数
     })).toEqual({
       id: 3, name: "王五", role: "member", can_build_wiki: true,
       phone: "", can_use_mcp: true, plugins: ["book"], token_quota: 100_000_000, tokens_used: 1_500_000,
+      custom_llm_key: false,
     });
   });
 
@@ -228,5 +237,45 @@ describe("normalizeIdentity：额度/模块新字段兜底（2026-12-28，旧数
     expect(normalizeIdentity({
       id: 5, name: "钱七", role: "member", plugins: [],
     })?.plugins).toEqual([]);
+  });
+});
+
+describe("normalizeIdentity：custom_llm_key（2026-12-29 自定义模型 Key）", () => {
+  it("payload 带 custom_llm_key: true 原样透传（此时后端已把 token_quota 折算为 null）", () => {
+    const got = normalizeIdentity({
+      id: 6, name: "孙八", role: "member", custom_llm_key: true, token_quota: null, tokens_used: 7,
+    });
+    expect(got?.custom_llm_key).toBe(true);
+    expect(got?.token_quota).toBeNull();
+  });
+
+  it("缺键/非 boolean（\"x\"/1/null）→ false：旧快照不能凭空说人不受额度限制", () => {
+    expect(normalizeIdentity({ id: 6, name: "孙八", role: "member" })?.custom_llm_key).toBe(false);
+    for (const bad of ["x", 1, null, undefined, "true"]) {
+      expect(
+        normalizeIdentity({ id: 6, name: "孙八", role: "member", custom_llm_key: bad })?.custom_llm_key,
+        String(bad),
+      ).toBe(false);
+    }
+  });
+});
+
+// refreshIdentity 要 fetch/sessionStorage，node 环境跑不起来；与 Chat.test.ts 同一路数
+// 用 ?raw 钉承重形状：比对后才写（轮询不空转重渲染）、出错静默（401 由 apiGet 兜底）。
+describe("refreshIdentity / apiPut：源码钉子", () => {
+  it("refreshIdentity：GET /api/me → normalize → 与当前快照 JSON.stringify 比对，变了才 setIdentity", () => {
+    expect(API).toContain("export async function refreshIdentity(): Promise<void>");
+    expect(API).toContain('const fresh = normalizeIdentity(await apiGet<Identity>("/api/me"));');
+    expect(API).toContain("if (fresh === null) return;");
+    expect(API).toContain(
+      "if (JSON.stringify(fresh) !== JSON.stringify(getIdentity())) setIdentity(fresh);",
+    );
+    // 出错静默：catch 里不再抛（401 由 apiGet 内部兜底）
+    expect(API).toMatch(/export async function refreshIdentity[\s\S]{0,500}catch \{/);
+  });
+
+  it("apiPut：JSON body 的 PUT（自定义模型 Key 用），与 apiPatch 同形状", () => {
+    expect(API).toContain("export function apiPut<T>(path: string, body?: unknown): Promise<T>");
+    expect(API).toMatch(/apiPut[\s\S]{0,200}method: "PUT"/);
   });
 });

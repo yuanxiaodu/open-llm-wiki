@@ -12,6 +12,9 @@ describe("Token 额度列与调整弹窗", () => {
     expect(MEMBERS_PAGE).toContain('<th scope="col">Token 额度</th>');
     expect(MEMBERS_PAGE).toContain("{quotaLabel(user)}");
     expect(MEMBERS_PAGE).toContain('<span className="muted">无限</span>');
+    // 自定义 Key 徽标（2026-12-29）：配置过的人额度文案后跟一颗
+    expect(MEMBERS_PAGE).toContain("{user.custom_llm_key && (");
+    expect(MEMBERS_PAGE).toContain('<span className="quota-key-badge">自定义 Key</span>');
   });
 
   it("调整弹窗：百万单位输入，提交 Math.round(x*1e6)（quotaFromInput）；勾选无限提交 null", () => {

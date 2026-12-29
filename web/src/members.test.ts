@@ -17,7 +17,9 @@ import {
   openedLabel,
   permissionSummary,
   quotaFromInput,
+  quotaFraction,
   quotaLabel,
+  quotaTipText,
   roleLabel,
   toggleDenied,
   validMemberName,
@@ -48,6 +50,8 @@ describe("normalizeMembers：剔掉坏行，权限/用途字段归一", () => {
     expect(got.users[0].token_quota).toBeNull();
     expect(got.users[0].tokens_used).toBe(0);
     expect(got.users[0].denied_plugins).toEqual([]);
+    // 自定义 Key（2026-12-29）：旧数据缺列 → false（不能凭空说人不受额度限制）
+    expect(got.users[0].custom_llm_key).toBe(false);
     expect(got.invites).toHaveLength(2);
     expect(got.invites[0].used_count).toBe(1);
     expect(got.invites[0].purpose).toBe("register");
@@ -67,6 +71,7 @@ describe("normalizeMembers：剔掉坏行，权限/用途字段归一", () => {
         {
           id: 1, name: "张三", role: "member",
           token_quota: 100_000_000, tokens_used: 1_500_000, denied_plugins: ["book"],
+          custom_llm_key: true,
         },
         { id: 2, name: "李四", role: "admin", token_quota: null, tokens_used: 42 },
         { id: 3, name: "王五", role: "member", token_quota: "x", tokens_used: null, denied_plugins: "book" },
@@ -75,12 +80,15 @@ describe("normalizeMembers：剔掉坏行，权限/用途字段归一", () => {
     expect(got.users[0].token_quota).toBe(100_000_000);
     expect(got.users[0].tokens_used).toBe(1_500_000);
     expect(got.users[0].denied_plugins).toEqual(["book"]);
+    expect(got.users[0].custom_llm_key).toBe(true);
     expect(got.users[1].token_quota).toBeNull();
     expect(got.users[1].tokens_used).toBe(42);
     expect(got.users[1].denied_plugins).toEqual([]);
+    expect(got.users[1].custom_llm_key).toBe(false);
     expect(got.users[2].token_quota).toBeNull();
     expect(got.users[2].tokens_used).toBe(0);
     expect(got.users[2].denied_plugins).toEqual([]);
+    expect(got.users[2].custom_llm_key).toBe(false);
   });
 });
 
@@ -165,6 +173,7 @@ function member(over: Partial<Member> = {}): Member {
     can_build_wiki: true,
     token_quota: null,
     tokens_used: 0,
+    custom_llm_key: false,
     denied_plugins: [],
     ...over,
   };
@@ -313,6 +322,53 @@ describe("quotaLabel：已用 X / Y；null 额度=无限", () => {
     expect(quotaLabel({ token_quota: 100_000_000, tokens_used: 1_500_000 })).toBe("已用 1.5M / 100M");
     expect(quotaLabel({ token_quota: null, tokens_used: 0 })).toBe("已用 0 / 无限");
     expect(quotaLabel({ token_quota: 1000, tokens_used: 999 })).toBe("已用 999 / 1K");
+  });
+});
+
+describe("quotaFraction：圆环用量比例（0–1），无限/坏值不画炸", () => {
+  it("null 额度（无限/自定义 Key）→ 满环 1", () => {
+    expect(quotaFraction(0, null)).toBe(1);
+    expect(quotaFraction(999_999_999, null)).toBe(1);
+  });
+
+  it("quota ≤ 0 → 满环 1（0 额度不是除零）", () => {
+    expect(quotaFraction(0, 0)).toBe(1);
+    expect(quotaFraction(5, -1)).toBe(1);
+  });
+
+  it("正常比例；超用 clamp 到 1", () => {
+    expect(quotaFraction(25, 100)).toBe(0.25);
+    expect(quotaFraction(100, 100)).toBe(1);
+    expect(quotaFraction(150, 100)).toBe(1);
+  });
+
+  it("非有限 used 兜底 0；负 used 按 0", () => {
+    expect(quotaFraction(NaN, 100)).toBe(0);
+    expect(quotaFraction(Infinity, 100)).toBe(0);
+    expect(quotaFraction(-5, 100)).toBe(0);
+  });
+});
+
+describe("quotaTipText：悬浮提示三态（自定义 Key > 无限 > 剩余/已用）", () => {
+  it("自定义 Key：不受额度限制（优先于额度判据）", () => {
+    expect(quotaTipText({ tokens_used: 10, token_quota: 100, custom_llm_key: true })).toBe(
+      "自定义 Key · 不受额度限制",
+    );
+    expect(quotaTipText({ tokens_used: 0, token_quota: null, custom_llm_key: true })).toBe(
+      "自定义 Key · 不受额度限制",
+    );
+  });
+
+  it("无限额度（未配自定义 Key）", () => {
+    expect(quotaTipText({ tokens_used: 42, token_quota: null })).toBe("无限额度");
+    expect(quotaTipText({ tokens_used: 42, token_quota: null, custom_llm_key: false })).toBe("无限额度");
+  });
+
+  it("有限额度：剩余/已用/上限；剩余不为负（超用按 0 说）", () => {
+    expect(quotaTipText({ tokens_used: 1_500_000, token_quota: 100_000_000 })).toBe(
+      "剩余 98.5M · 已用 1.5M / 100M",
+    );
+    expect(quotaTipText({ tokens_used: 150, token_quota: 100 })).toBe("剩余 0 · 已用 150 / 100");
   });
 });
 

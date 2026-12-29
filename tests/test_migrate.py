@@ -33,11 +33,13 @@ def test_migration_shape(client):
         "SELECT value FROM site_settings WHERE key = 'chat_visibility'"
     ).fetchone()
     assert row is not None and row["value"] == "all"
-    # 0015：按用户 token 额度（默认 100M/0）+ 账本 + 插件拒绝列表。
+    # 0015：按用户 token 额度 + 账本 + 插件拒绝列表（默认值 0018 起改 1M）。
     assert {"token_quota", "tokens_used"} <= cols
     assert {"token_usage", "user_plugin_denials"} <= names
     # 0016：按用户 MCP 接入权限（默认开放）。
     assert "can_use_mcp" in cols
+    # 0019：按用户自定义模型 Key（独立表，密钥不进 users）。
+    assert "user_llm_keys" in names
     conn.close()
 
 
@@ -152,12 +154,13 @@ def test_migration_carries_a_populated_legacy_db(tmp_path, monkeypatch):
             for r in conn.execute("SELECT id, can_build_wiki FROM users")
         }
         assert builders == {1: 1, 2: 1}, builders
-        # 0015 的存量用户默认 100M 额度、0 已用（管理员的无限由角色判，不在列上）。
+        # 0015 给存量用户默认额度、0 已用；0018 把旧默认 100M 降为 1M
+        # （管理员的无限由角色判，不在列上）。
         quotas = {
             r["id"]: (r["token_quota"], r["tokens_used"])
             for r in conn.execute("SELECT id, token_quota, tokens_used FROM users")
         }
-        assert quotas == {1: (100_000_000, 0), 2: (100_000_000, 0)}, quotas
+        assert quotas == {1: (1_000_000, 0), 2: (1_000_000, 0)}, quotas
         visibility = conn.execute(
             "SELECT value FROM site_settings WHERE key = 'chat_visibility'"
         ).fetchone()
@@ -756,5 +759,125 @@ def test_migration_0017_extends_usage_kind_on_populated_old_db(tmp_path, monkeyp
         indexes = {row["name"] for row in conn.execute("PRAGMA index_list(token_usage)")}
         assert "idx_token_usage_user" in indexes, indexes
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        conn.close()
+
+
+def test_migration_0018_rebuilds_users_with_1m_default(tmp_path, monkeypatch):
+    """0018：users 重建（列默认 100M → 1M）；旧默认行降为 1M，NULL/显式值保留。
+
+    与 0017 同一手法（重建表）：先只让 runner 看见 0018 之前的迁移，灌三种额度形状
+    的用户（旧默认 100M / NULL 无限 / 显式 5M）+ 一条指着用户的账本行，再补跑 0018。
+    重建 users 要钉四件事：数据逐字保留（id/姓名/哈希/权限列）、只有旧默认值被降、
+    约束没在重建时弄丢（phone UNIQUE / role 与额度 CHECK）、外键还指得对（账本行
+    不孤儿、新写入照常）。
+    """
+    import shutil
+    import sqlite3
+
+    from app import db as db_module
+    from app.db import connect, init_db, utcnow
+
+    legacy_dir = tmp_path / "legacy_migrations"
+    legacy_dir.mkdir()
+    legacy_names = sorted(
+        path.name for path in db_module.MIGRATIONS_DIR.glob("*.sql")
+        if path.name < "0018"
+    )
+    assert "0017_scope_usage_kind.sql" in legacy_names, legacy_names
+    for name in legacy_names:
+        shutil.copy(db_module.MIGRATIONS_DIR / name, legacy_dir / name)
+
+    db_path = tmp_path / "legacy.sqlite3"
+    real_dir = db_module.MIGRATIONS_DIR
+    monkeypatch.setattr(db_module, "MIGRATIONS_DIR", legacy_dir)
+    try:
+        init_db(db_path)
+    finally:
+        monkeypatch.setattr(db_module, "MIGRATIONS_DIR", real_dir)
+
+    now = utcnow()
+    conn = connect(db_path)
+    try:
+        # 旧默认（不写 token_quota，吃 0015 的 100M 列默认）/ NULL 无限 / 显式 5M。
+        conn.execute(
+            "INSERT INTO users (id, name, phone, password_hash, role, created_at)"
+            " VALUES (1, '管理员', '13900000001', 'scrypt$x', 'admin', ?)", (now,)
+        )
+        conn.execute(
+            "INSERT INTO users (id, name, phone, password_hash, role, created_at, token_quota)"
+            " VALUES (2, '张三', '13800000001', 'scrypt$y', 'member', ?, NULL)", (now,)
+        )
+        conn.execute(
+            "INSERT INTO users (id, name, phone, password_hash, role, created_at,"
+            " token_quota, tokens_used, can_build_wiki, can_use_mcp)"
+            " VALUES (3, '李婷', '13700000002', 'scrypt$z', 'member', ?, 5000000, 42, 0, 0)",
+            (now,),
+        )
+        conn.execute(
+            "INSERT INTO token_usage (id, user_id, kind, input_tokens, output_tokens,"
+            " total_tokens, created_at) VALUES (1, 3, 'chat', 30, 12, 42, ?)", (now,)
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    init_db(db_path)  # 真 runner 补跑 0018（与 0019）
+
+    conn = connect(db_path)
+    try:
+        applied = [row["name"] for row in conn.execute("SELECT name FROM _migrations")]
+        assert "0018_default_quota_1m.sql" in applied, applied
+
+        rows = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM users")}
+        # 旧默认 100M → 1M；NULL 与显式 5M 原样；其余列逐字保留。
+        assert rows[1]["token_quota"] == 1_000_000
+        assert rows[2]["token_quota"] is None
+        assert rows[3]["token_quota"] == 5_000_000
+        assert rows[3]["tokens_used"] == 42
+        assert (rows[3]["can_build_wiki"], rows[3]["can_use_mcp"]) == (0, 0)
+        assert (rows[3]["name"], rows[3]["phone"], rows[3]["password_hash"]) == (
+            "李婷", "13700000002", "scrypt$z",
+        )
+        assert rows[1]["role"] == "admin"
+
+        # 新插入吃新列默认 1M。
+        conn.execute(
+            "INSERT INTO users (name, phone, password_hash, role, created_at)"
+            " VALUES ('新人', '13600000003', 'scrypt$n', 'member', ?)", (now,)
+        )
+        fresh = conn.execute(
+            "SELECT token_quota, tokens_used FROM users WHERE phone = '13600000003'"
+        ).fetchone()
+        assert (fresh["token_quota"], fresh["tokens_used"]) == (1_000_000, 0)
+
+        # 约束没丢：phone UNIQUE / role 白名单 / 额度非负。
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO users (name, phone, password_hash, role, created_at)"
+                " VALUES ('撞号', '13800000001', 'scrypt$d', 'member', ?)", (now,)
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO users (name, phone, password_hash, role, created_at)"
+                " VALUES ('怪角色', '13500000004', 'scrypt$r', 'root', ?)", (now,)
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("UPDATE users SET token_quota = -1 WHERE id = 3")
+        conn.rollback()
+
+        # 外键还指得对：旧账本行不孤儿，新写入照常（foreign_keys 已恢复 ON）。
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        conn.execute(
+            "INSERT INTO token_usage (user_id, kind, total_tokens, created_at)"
+            " VALUES (3, 'chat', 1, ?)", (now,)
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO token_usage (user_id, kind, total_tokens, created_at)"
+                " VALUES (999, 'chat', 1, ?)", (now,)
+            )
+        conn.rollback()
     finally:
         conn.close()

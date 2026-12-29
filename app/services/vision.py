@@ -1,8 +1,9 @@
 """图片 → 文本：DeepSeek 视觉（OpenAI 兼容 `chat.completions`）。
 
 多来源摄入（S5b）里图片走这里：把图片转成 base64 data URL，和一段"抽取图中文字 +
-描述结构"的提示语一起交给视觉模型。模型就是 `settings.text_model`（deepseek-flash
-支持图像理解），上游与 key 与文本模型同一套（`settings.llm_base_url/llm_api_key`）。
+描述结构"的提示语一起交给视觉模型。配置经 llm.client_config()：默认就是站点那套
+（settings.text_model / llm_base_url / llm_api_key，deepseek-flash 支持图像理解）；
+上传者配了自定义 Key 时走他自己的端点（uploads.finalize_upload 挂 llm.using_override）。
 
 接口口径（2026-10 DeepSeek 视觉文档核实）：
 - 支持格式：JPEG / PNG / GIF / WebP；**BMP 不在支持列表**——这里用 Pillow 先转 PNG
@@ -25,8 +26,7 @@ import io
 import logging
 from pathlib import Path
 
-from ..config import settings
-from . import quota
+from . import llm, quota
 
 logger = logging.getLogger(__name__)
 
@@ -75,21 +75,22 @@ def describe_image(path: Path) -> str | None:
     data_url = _data_url(path)
     if data_url is None:
         return None
-    if not settings.llm_api_key:
+    api_key, base_url, model = llm.client_config()
+    if not api_key:
         logger.warning("图片 %s 没送视觉模型：LLM_API_KEY（旧名 DEEPSEEK_API_KEY） 没配", path.name)
         return None
     try:
         from openai import OpenAI
 
         client = OpenAI(
-            api_key=settings.llm_api_key,
-            base_url=settings.llm_base_url,
+            api_key=api_key,
+            base_url=base_url,
             max_retries=0,
             # 单图最多等 60s：文档里有几十张图时，一次挂死的调用不能把整份解析拖住
             timeout=60.0,
         )
         response = client.chat.completions.create(
-            model=settings.text_model,
+            model=model,
             messages=[{
                 "role": "user",
                 "content": [

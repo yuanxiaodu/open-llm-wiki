@@ -28,8 +28,11 @@ def ingest_message(conn, session_id: int, actor_id: int, actor: str,
         archived = uploads.ingest_raw(conn, previous["id"], previous["orig_filename"], actor)
         return {"upload_id": previous["id"], "raw_path": archived, "message_id": row["id"], "unchanged": True}
     # 领域闸（2026-12-29）：新归档前判相关性；已归档的 unchanged 早退不受影响。
-    from . import scope
-    verdict = scope.check_relevance(row["content"])
+    # 自定义 Key（迁移 0019）：分类调用走触发者自己的端点（配了的话）；
+    # save_upload → finalize_upload 的视觉段由 finalize 自己现查现挂。
+    from . import llm, llm_keys, scope
+    with llm.using_override(llm_keys.get(conn, actor_id)):
+        verdict = scope.check_relevance(row["content"])
     scope.record_usage(conn, actor_id, verdict.get("usage"))
     if not verdict["relevant"]:
         conn.commit()  # 分类用量先落账再拒绝：拒绝路径没有别的写

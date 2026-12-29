@@ -41,7 +41,7 @@ from fastapi import UploadFile
 
 from ..config import settings
 from ..db import utcnow
-from . import quota
+from . import llm, llm_keys, quota
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +172,9 @@ def finalize_upload(conn: sqlite3.Connection, upload_id: int) -> dict:
     # 把 usage note 进汇，这里聚合成一笔按 upload_files.user_id 落账。media 的线程池
     # 用 copy_context 把汇传进工作线程。解析炸了也先落账（finally）——烧掉的 token 不因
     # 解析失败漏计；调用方负责 commit（chat._finalize_attachments 逐个提交）。
-    with quota.collecting() as sink:
+    # 自定义 Key（迁移 0019）：上传者配了 Key 时视觉走他自己的端点；override 与汇
+    # 同为 contextvar，copy_context 一并传进 media 工作线程。
+    with llm.using_override(llm_keys.get(conn, row["user_id"])), quota.collecting() as sink:
         try:
             text, report = extract(path)
         finally:

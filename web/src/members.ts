@@ -26,6 +26,8 @@ export interface Member {
   token_quota: number | null;
   /** 终身累计已用 token；旧数据缺列按 0 兜底。 */
   tokens_used: number;
+  /** 配置了自定义模型 Key（2026-12-29）；true 时后端把 token_quota 折算为 null。旧数据缺列按 false。 */
+  custom_llm_key: boolean;
   /** 被收回的插件 id（整组替换语义）；空数组=全部可见。旧数据缺列按 [] 兜底。 */
   denied_plugins: string[];
 }
@@ -117,6 +119,7 @@ export function normalizeMembers(raw: unknown): MembersData {
       can_use_mcp: bool(u.can_use_mcp, true),
       token_quota: numOrNull(u.token_quota),
       tokens_used: num(u.tokens_used),
+      custom_llm_key: u.custom_llm_key === true,
       denied_plugins: strList(u.denied_plugins),
     });
   }
@@ -263,6 +266,28 @@ export function formatTokens(n: number): string {
 export function quotaLabel(member: Pick<Member, "token_quota" | "tokens_used">): string {
   const quota = member.token_quota === null ? "无限" : formatTokens(member.token_quota);
   return `已用 ${formatTokens(member.tokens_used)} / ${quota}`;
+}
+
+/**
+ * 额度圆环的用量比例（0–1）：null/≤0 额度按满环 1——无限与自定义 Key 都画满环，
+ * 配色由调用方定（满环不等于"用尽"）。超用 clamp 到 1，非有限 used 兜底 0，
+ * 别把 NaN 画进 SVG。
+ */
+export function quotaFraction(used: number, quota: number | null): number {
+  if (quota === null || quota <= 0) return 1;
+  const u = Number.isFinite(used) ? Math.max(0, used) : 0;
+  return Math.min(1, u / quota);
+}
+
+/**
+ * 额度圆环悬浮提示的人话：自定义 Key > 无限 > 剩余/已用。
+ * 剩余不为负（超用按 0 说）——「剩余 -5K」只会让人以为账算错了。
+ */
+export function quotaTipText(m: { tokens_used: number; token_quota: number | null; custom_llm_key?: boolean }): string {
+  if (m.custom_llm_key) return "自定义 Key · 不受额度限制";
+  if (m.token_quota === null) return "无限额度";
+  const remaining = Math.max(0, m.token_quota - m.tokens_used);
+  return `剩余 ${formatTokens(remaining)} · 已用 ${formatTokens(m.tokens_used)} / ${formatTokens(m.token_quota)}`;
 }
 
 /**

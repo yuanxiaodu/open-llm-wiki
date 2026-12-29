@@ -240,7 +240,7 @@ export function AppShell({ sidebar, topbar, mainClassName, children }: AppShellP
 
           <div className="shell-foot">
             {/* 账户菜单（Codex 式）：用户名弹出 个人资料/修改密码/退出登录，
-                右侧额度表看剩余。改名/退出都收进这里，不再摆独立按钮。 */}
+                右侧额度圆环看剩余。改名/退出都收进这里，不再摆独立按钮。 */}
             <AccountMenu onLogout={logout} />
           </div>
         </aside>

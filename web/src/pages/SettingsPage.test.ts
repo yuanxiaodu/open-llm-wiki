@@ -40,11 +40,46 @@ describe("设置页：独立布局 + 左菜单右页面", () => {
     expect(SETTINGS).toContain("newPw.length < 6 || newPw !== confirmPw");
   });
 
-  it("额度：挂载现拉 /api/me；剩余 + 进度条；无限显示不受限", () => {
-    expect(SETTINGS).toContain('apiGet<Identity>("/api/me")');
+  it("额度：挂载 refreshIdentity；大圆环 + 剩余大字并排；无限/自定义 Key 分叉文案", () => {
+    expect(SETTINGS).toContain("void refreshIdentity();");
+    expect(SETTINGS).not.toContain('apiGet<Identity>("/api/me")');
     expect(SETTINGS).toContain("剩余 {formatTokens(remaining ?? 0)}");
-    expect(SETTINGS).toContain('className="quota-bar"');
+    expect(SETTINGS).toContain('className="quota-summary"');
+    expect(SETTINGS).toContain(
+      "<QuotaRing used={used} quota={quota} customKey={me.custom_llm_key} size={72} />",
+    );
     expect(SETTINGS).toContain("无限额度，不受限制。");
+    expect(SETTINGS).toContain("自定义 Key 生效中，不受本站额度限制。");
+    // 旧进度条不回来
+    expect(SETTINGS).not.toContain("quota-bar");
+  });
+
+  it("自定义模型 Key：GET 预填 / PUT 保存 / DELETE 移除（掩码视图，全量 Key 不留前端）", () => {
+    expect(SETTINGS).toContain('apiGet<LlmKeyView | null>("/api/me/llm-key")');
+    expect(SETTINGS).toContain('apiPut<LlmKeyView>("/api/me/llm-key"');
+    expect(SETTINGS).toContain('apiDelete<{ ok: boolean }>("/api/me/llm-key")');
+    // 三个输入与预填：apiKey 恒空起步，baseUrl/model 跟视图走
+    expect(SETTINGS).toContain('id="settings-llm-base-url"');
+    expect(SETTINGS).toContain('id="settings-llm-key"');
+    expect(SETTINGS).toContain('id="settings-llm-model"');
+    expect(SETTINGS).toContain('setBaseUrl(view?.base_url ?? "")');
+    expect(SETTINGS).toContain('setModel(view?.model ?? "")');
+    // 已配置：摆掩码 + 留空沿用提示；保存成功清空 apiKey 输入并刷新身份
+    expect(SETTINGS).toContain("{keyView.api_key_masked}");
+    expect(SETTINGS).toContain("API Key 留空则沿用已保存的 Key");
+    expect(SETTINGS).toContain("setApiKey(\"\")");
+    // 前端预检：base_url/model 非空，未配置时 apiKey 必填
+    expect(SETTINGS).toContain('if (base === "" || mdl === "" || (keyView === null && key === "")) return;');
+    expect(SETTINGS).toContain("添加后，你的对话与摄入将使用你自己的模型服务，不再消耗本站 Token 额度。");
+  });
+
+  it("移除自定义 Key：Modal 危险确认（恢复额度约束、用量不清零），成功后清表单刷身份", () => {
+    expect(SETTINGS).toContain('import { Modal } from "../components/Modal.tsx";');
+    expect(SETTINGS).toContain('title="移除自定义模型 Key？"');
+    expect(SETTINGS).toContain('confirmLabel="移除"');
+    expect(SETTINGS).toContain("移除后恢复本站额度约束，累计用量不清零。");
+    expect(SETTINGS).toContain("移除自定义 Key");
+    expect(SETTINGS).toContain("setKeyView(null)");
   });
 
   it("MCP 节：McpPanel mode=own（自助签发/吊销自己的）", () => {
@@ -56,5 +91,8 @@ describe("设置页：独立布局 + 左菜单右页面", () => {
     expect(CSS).toContain("grid-template-columns: 232px minmax(0, 1fr)");
     expect(CSS).toContain(".settings-items a[aria-current=\"page\"]");
     expect(CSS).toMatch(/@media \(max-width: 720px\) \{[\s\S]{0,400}\.settings-items \{\s*flex-direction: row;/);
+    // 额度摘要并排 + 自定义 Key 表单块
+    expect(CSS).toContain(".quota-summary");
+    expect(CSS).toContain(".llm-key-form");
   });
 });

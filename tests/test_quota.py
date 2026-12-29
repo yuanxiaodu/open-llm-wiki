@@ -1,6 +1,7 @@
 """按用户 token 额度（2026-12-28）：判据、记账、各入口拦截、视觉用量汇。
 
-口径（计划裁定）：终身累计，默认 100M，管理员无限；用尽只读保留、禁止新消耗。
+口径（计划裁定）：终身累计，默认 1M（迁移 0018 起；此前 100M），管理员无限；
+用尽只读保留、禁止新消耗。自定义 Key（迁移 0019）经 check_entry bypass。
 计量侧的线格式（include_usage → usage_json → 账本）在 tests/test_runner_stream.py，
 这里钉的是 quota 服务本身与 HTTP/任务入口的闸。模型调用一律 mock。
 """
@@ -36,9 +37,9 @@ def _user_row(user_id: int):
 # --- 判据 ---------------------------------------------------------------------
 
 
-def test_default_quota_is_100m_and_used_starts_at_zero(client, member):
+def test_default_quota_is_1m_and_used_starts_at_zero(client, member):
     row = _user_row(member.user_id)
-    assert row["token_quota"] == 100_000_000
+    assert row["token_quota"] == 1_000_000
     assert row["tokens_used"] == 0
     quota.check(row)  # 不抛
 
@@ -84,8 +85,38 @@ def test_check_tolerates_rows_without_the_new_columns():
     """旧测试/脚本裸造的行没有新列：回退默认额度、0 已用，不把人锁死。"""
     quota.check({"id": 1, "role": "member"})
     assert quota.state({"id": 1, "role": "member"}) == {
-        "token_quota": 100_000_000, "tokens_used": 0, "unlimited": False,
+        "token_quota": 1_000_000, "tokens_used": 0, "unlimited": False,
     }
+
+
+# --- 自定义 Key bypass（check_entry） -------------------------------------------
+
+
+def test_check_entry_bypasses_when_custom_key_configured(client, member, conn):
+    """配了自定义 Key：用尽也过——调用走用户自己的端点，不消耗本站额度。"""
+    from app.services import llm_keys
+
+    _exhaust(conn, member.user_id)
+    with pytest.raises(quota.QuotaBlocked):
+        quota.check_entry(conn, _user_row(member.user_id))
+    llm_keys.upsert(conn, member.user_id, "https://api.example.com/v1", "sk-test-123456789", "gpt-4o-mini")
+    conn.commit()
+    quota.check_entry(conn, _user_row(member.user_id))  # 不抛
+    # 移除 Key 后按终身累计恢复拦截（可能当场用尽）
+    llm_keys.delete(conn, member.user_id)
+    conn.commit()
+    with pytest.raises(quota.QuotaBlocked):
+        quota.check_entry(conn, _user_row(member.user_id))
+
+
+def test_check_entry_without_key_behaves_like_check(client, member, conn):
+    _exhaust(conn, member.user_id)
+    with pytest.raises(quota.QuotaBlocked):
+        quota.check_entry(conn, _user_row(member.user_id))
+    # 管理员/无限额度照旧过
+    conn.execute("UPDATE users SET token_quota = NULL WHERE id = ?", (member.user_id,))
+    conn.commit()
+    quota.check_entry(conn, _user_row(member.user_id))
 
 
 # --- 记账与清零 ----------------------------------------------------------------

@@ -131,8 +131,12 @@ def identity_payload(user, conn: sqlite3.Connection | None = None) -> dict:
     plugins 是该用户可见/可用的插件 id 列表（前端据此过滤导航与路由）；token_quota /
     tokens_used 是额度形状（quota.state：管理员/无限 → token_quota=None）。
     conn=None 是旧调用方/裸测试的兜底：插件按全部启用算、额度按行内列（缺列回退默认）。
+
+    custom_llm_key（迁移 0019）：配了自定义模型 Key 时为 true，且额度折算成
+    「null=无限」的既有形状——调用走用户自己的端点，不消耗本站额度；前端的
+    禁发/用量行/圆环判据零改动。tokens_used 仍如实（账本照记，移除 Key 后恢复拦截）。
     """
-    from . import quota as quota_service
+    from . import llm_keys, quota as quota_service
 
     if conn is not None:
         plugins = allowed_plugin_ids(conn, user)
@@ -141,6 +145,9 @@ def identity_payload(user, conn: sqlite3.Connection | None = None) -> dict:
 
         plugins = [info.id for info in get_plugins()]
     state = quota_service.state(user)
+    custom = conn is not None and llm_keys.get(conn, int(_field(user, "id", 0))) is not None
+    if custom:
+        state = {"token_quota": None, "tokens_used": state["tokens_used"], "unlimited": True}
     return {
         "id": int(_field(user, "id", 0)),
         "name": str(_field(user, "name", "")),
@@ -151,4 +158,5 @@ def identity_payload(user, conn: sqlite3.Connection | None = None) -> dict:
         "plugins": plugins,
         "token_quota": state["token_quota"],
         "tokens_used": state["tokens_used"],
+        "custom_llm_key": custom,
     }

@@ -55,8 +55,8 @@ from openai.types.responses import ResponseCompletedEvent, ResponseTextDeltaEven
 
 from ..db import utcnow
 from ..config import settings
-from ..services import chat as chat_service, git_sync, quota, scope
-from ..services.llm import make_model, model_settings
+from ..services import chat as chat_service, git_sync, llm_keys, quota, scope
+from ..services.llm import make_model, model_settings, reset_override, set_override
 from ..wiki import lint as wiki_lint
 from ..wiki_config import get_config
 from ..wiki import store
@@ -214,6 +214,7 @@ async def run_turn(
     db_lock = threading.Lock()
     turn: _Turn | None = None
     server = None
+    override_token = None
     try:
         # 先开口再装配：装配本身也可能炸（模型没配好、SDK 版本不对），那时候也得有
         # 一条行能封口、能挂上"这一轮出错了"的事件——先装配的话，_fail 手里连
@@ -226,6 +227,13 @@ async def run_turn(
             history=[],
             user_id=actor.get("id"),
         )
+        # 自定义 Key（迁移 0019）：一轮现查一次，主轮/超轮收尾/修复轮三个装配点都经
+        # llm.client_config 走它。token 手法挂进既有 try/finally（with 要整段重排缩进）；
+        # 解析放在 try 内——run_turn 承诺不抛，查库炸了也要走封口。工具体在 to_thread
+        # 里 copy_context 继承，但 MCP 回环是 HTTP——摄入/归档工具由各服务入口按
+        # actor 自解析，不靠这份继承。
+        override = llm_keys.get(conn, actor["id"]) if actor.get("id") is not None else None
+        override_token = set_override(override)
         # 额度兜底（2026-12-28）：入口（chat POST / MCP start_task）已预检过，这里
         # 现查一次用户行再判——兜住"预检之后、起轮之前额度被别的消耗烧穿"的竞态，
         # 也兜住脚本/测试直接调 run_turn 的路径。用尽按 system 事件封口（与上游 429
@@ -236,7 +244,7 @@ async def run_turn(
             ).fetchone()
             if actor_row is not None:
                 try:
-                    quota.check(actor_row)
+                    quota.check_entry(conn, actor_row)
                 except quota.QuotaBlocked as exc:
                     logger.warning("额度用尽，这一轮没有开始（actor=%s）", actor_name)
                     _fail(turn, "quota", str(exc), None, event_type=EVENT_SYSTEM)
@@ -334,6 +342,8 @@ async def run_turn(
         logger.error("智能体这一轮出错（actor=%s）：%r", actor_name, exc, exc_info=exc)
         _fail(turn, "internal", INTERNAL_TEXT, exc)
     finally:
+        if override_token is not None:
+            reset_override(override_token)
         # MCP 回环收尾：断开这一轮的连接（token 随轮作废，2h 时效兜底）。
         if server is not None:
             try:

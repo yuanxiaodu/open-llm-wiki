@@ -112,6 +112,63 @@ def test_model_settings_can_enable_thinking_for_a_future_path():
     assert llm.model_settings().extra_body == {"thinking": {"type": "enabled"}}
 
 
+# --- 自定义 Key：override 装配（迁移 0019） ------------------------------------------
+
+
+def test_make_model_uses_the_custom_key_override():
+    """override 生效时装配走用户自己的 key/base/model；退出还原站点配置。"""
+    _set_settings(
+        llm_api_key="site-key",
+        llm_base_url="http://127.0.0.1:9/v1",
+        text_model="site-model",
+    )
+    cfg = {"api_key": "my-key", "base_url": "http://127.0.0.1:8/v1", "model": "my-model"}
+
+    with llm.using_override(cfg):
+        model = llm.make_model()
+        assert model.model == "my-model"
+        assert model._client.api_key == "my-key"
+        assert str(model._client.base_url).startswith("http://127.0.0.1:8/v1")
+        assert model._client.max_retries == 0  # 重试闸不因 override 丢
+
+    assert llm.make_model().model == "site-model"
+
+
+def test_model_settings_skips_deepseek_thinking_for_custom_keys():
+    """自定义 Key 按标准 OpenAI 兼容对待：不发 thinking（官方端拒未知参数），
+    include_usage 仍是承重的——计量靠它。无 override 时思考开关照旧。"""
+    cfg = {"api_key": "k", "base_url": "https://x/v1", "model": "m"}
+    with llm.using_override(cfg):
+        custom = llm.model_settings()
+    assert custom.include_usage is True
+    assert custom.extra_body is None
+    assert llm.model_settings().extra_body == {"thinking": {"type": settings.llm_thinking}}
+
+
+def test_client_config_prefers_override_then_settings():
+    _set_settings(llm_api_key="site-key", llm_base_url="https://site/v1", text_model="site-model")
+    assert llm.client_config() == ("site-key", "https://site/v1", "site-model")
+    cfg = {"api_key": "my-key", "base_url": "https://my/v1", "model": "my-model"}
+    with llm.using_override(cfg):
+        assert llm.client_config() == ("my-key", "https://my/v1", "my-model")
+        # 嵌套：内层覆盖外层，退出逐层还原（quota.collecting 同口径）
+        inner = {"api_key": "i", "base_url": "https://i/v1", "model": "im"}
+        with llm.using_override(inner):
+            assert llm.client_config() == ("i", "https://i/v1", "im")
+        assert llm.client_config() == ("my-key", "https://my/v1", "my-model")
+    assert llm.client_config() == ("site-key", "https://site/v1", "site-model")
+
+
+def test_set_and_reset_override_token_pair():
+    """token 手法（run_turn/_run_job 用）：set 返回还原凭据，reset 逐层还原。"""
+    cfg = {"api_key": "k", "base_url": "https://x/v1", "model": "m"}
+    assert llm.current_override() is None
+    token = llm.set_override(cfg)
+    assert llm.current_override() == cfg
+    llm.reset_override(token)
+    assert llm.current_override() is None
+
+
 # --- 错误映射：429/402 与其它 ----------------------------------------------------
 
 

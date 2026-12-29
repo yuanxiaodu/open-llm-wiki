@@ -153,8 +153,9 @@ async def post_message(
         _require_ingest_permission(user)
     # 额度闸（2026-12-28）：用尽的成员只读保留，新消息不受理——排在 append_human
     # 之前，不先落库再拒（与 409 重入闸同口径）。附件解析（视觉）也烧 token，同一道闸。
+    # 自定义 Key（迁移 0019）：check_entry 统一 bypass——配了 Key 的成员不拦。
     try:
-        quota.check(user)
+        quota.check_entry(conn, user)
     except quota.QuotaBlocked as exc:
         raise HTTPException(403, str(exc)) from exc
     if len(content) > search.MAX_BODY:

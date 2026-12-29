@@ -158,11 +158,14 @@ def ingest_url(conn, url: str, user_id: int, actor: str) -> dict:
     下载），解析文本另写一份给检索/引注校验用。raw 归档是旁路：失败只记日志，raw_path 给 None。
     """
     page = fetch_page(url)
-    from . import scope, search, uploads  # 懒导入：uploads 反向依赖本模块之外的东西，避免环
+    from . import llm, llm_keys, scope, search, uploads  # 懒导入：uploads 反向依赖本模块之外的东西，避免环
 
     # 领域闸（2026-12-29）：先判相关性再去重/落盘——域外材料一点不落
     # （upload 行、raw、FTS 都没有）。agent 工具 / MCP / HTTP API 三条路共用这一闸。
-    verdict = scope.check_relevance(page["text"], title=page["title"])
+    # 自定义 Key（迁移 0019）：分类调用走触发者自己的端点（配了的话）。Fetch 本身
+    # 是 DeepSeek 平台工具 API（非 OpenAI 兼容面、不计 token 额度），仍用站点 Key。
+    with llm.using_override(llm_keys.get(conn, user_id)):
+        verdict = scope.check_relevance(page["text"], title=page["title"])
     scope.record_usage(conn, user_id, verdict.get("usage"))
     if not verdict["relevant"]:
         conn.commit()  # 分类用量先落账再拒绝：拒绝路径没有别的写

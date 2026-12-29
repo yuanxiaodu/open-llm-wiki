@@ -425,4 +425,16 @@ describe("Token 额度：有限额度显示用量，用尽客户端禁发（2026
     expect(CHAT).toContain('pushNotice(errText(e, "发不出去，检查一下网络再试"))');
     expect(CHAT).toContain("onNotice: pushNotice,");
   });
+
+  it("每轮收尾刷新身份（2026-12-29）：用量封口落账，圆环/用量行即时跟上", () => {
+    expect(CHAT).toContain("refreshIdentity,");
+    expect(CHAT).toContain("void refreshIdentity();");
+    // 位置承重：DEV mock 分支之后、重拉详情之前（演示帧不落账，不刷）
+    const mockBranch = CHAT.indexOf("if (import.meta.env.DEV && mock) {");
+    const refresh = CHAT.indexOf("void refreshIdentity();");
+    const detail = CHAT.indexOf("const d = await loadDetail(targetSid);");
+    expect(mockBranch).toBeGreaterThan(-1);
+    expect(refresh).toBeGreaterThan(mockBranch);
+    expect(detail).toBeGreaterThan(refresh);
+  });
 });

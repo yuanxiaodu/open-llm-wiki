@@ -25,9 +25,9 @@ import json
 import logging
 import re
 
-from ..config import settings
 from ..wiki import store
 from ..wiki_config import get_config
+from . import llm
 
 logger = logging.getLogger("openllmwiki.scope")
 
@@ -161,24 +161,31 @@ def _call_model(messages: list[dict]) -> tuple[dict, dict | None]:
 
     返回 (解析后的 JSON, usage dict|None)。思考模式显式关掉：分类不需要思考，
     开着只会变慢（与摄入/回合的口径一致）。
+    配置经 llm.client_config()：触发者配了自定义 Key 时走他自己的端点（三个摄入
+    入口各自挂 llm.using_override）；此时不发 DeepSeek 专属的 thinking 参数
+    （OpenAI 官方端点拒未知参数，与 llm.model_settings 同口径）。
     """
-    if not settings.llm_api_key:
+    api_key, base_url, model = llm.client_config()
+    if not api_key:
         raise ValueError("LLM_API_KEY（旧名 DEEPSEEK_API_KEY） 没配，领域审核跑不了")
     from openai import OpenAI
 
     with OpenAI(
-        api_key=settings.llm_api_key,
-        base_url=settings.llm_base_url,
+        api_key=api_key,
+        base_url=base_url,
         max_retries=0,
         timeout=MODEL_TIMEOUT,
     ) as client:
+        extra = {} if llm.current_override() is not None else {
+            "extra_body": {"thinking": {"type": "disabled"}},
+        }
         response = client.chat.completions.create(
-            model=settings.text_model,
+            model=model,
             messages=messages,
             temperature=0,
             max_tokens=MODEL_MAX_TOKENS,
             response_format={"type": "json_object"},
-            extra_body={"thinking": {"type": "disabled"}},
+            **extra,
         )
     usage = None
     if response.usage is not None:
